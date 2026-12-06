@@ -38,7 +38,13 @@ Apollo 11 — первая высадка человека на Луну. Рак
 git clone https://github.com/<ваш-аккаунт>/-Apollo11_Varkt.git
 cd -Apollo11_Varkt
 pip install -r requirements.txt
-python moon_to_earth/main.py          
+python earth_to_moon/saturn_tli.py    # Земля -> Луна: книга earth_to_moon/Saturn-V_TLI.xlsx
+python moon_to_earth/main.py          # Луна -> Земля: книга moon_to_earth/Apollo-11_Return.xlsx + графики results/20-23
 ```
+
+Обе части считаются по одной схеме: Python подбирает то, что не решается формулами (жёлтые ячейки),
+а траектории и расчёт записываются в книги Excel формулами. Расчёт Луна -> Земля берёт константы и высоту
+орбиты у Луны из книги Saturn-V_TLI.xlsx (лист «Данные для расчетов»), поэтому обе половины согласованы.
+Подробности - в `earth_to_moon/README.md` и `moon_to_earth/README.md`.
 
 
