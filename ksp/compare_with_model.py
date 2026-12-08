@@ -1,16 +1,10 @@
-"""Сравнение модели с полётом в KSP: графики «модель против телеметрии» и таблица ключевых величин.
+"""Сравнение модели с полётом в KSP: графики и таблица ключевых величин.
 
     python ksp/compare_with_model.py [папка_лога]       по умолчанию - последняя папка в ksp/logs
 
-Модель - те же расчёты, что пишут книги Excel, в параметрах KSP:
-  * earth_to_moon/saturn_tli.py по книге earth_to_moon/Saturn-V_TLI_KSP.xlsx (выведение, TLI);
-  * moon_to_earth/apollo_return.py --ksp (взлёт с Муны, TEI, вход в атмосферу, парашюты).
-Книги при этом не перезаписываются: расчёт идёт во временный файл.
-Полёт - telemetry.csv и events.csv из папки лога (ksp_logger.py).
-
-Результат в results/: 30_ksp_ascent.png, 31_ksp_burns.png, 32_ksp_lm_ascent.png, 33_ksp_entry.png,
-30_ksp_comparison.csv (таблица ключевых величин; она же печатается в консоль).
+Результат: results/30_ksp_ascent.png - 33_ksp_entry.png и results/30_ksp_comparison.csv.
 """
+
 import contextlib
 import csv
 import io

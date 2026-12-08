@@ -4,6 +4,7 @@
 - `kerbin_inputs.py` — исходные данные расчётов в параметрах KSP из записи полёта: книга `earth_to_moon/Saturn-V_TLI_KSP.xlsx`.
 - `compare_with_model.py` — графики «модель против KSP» и таблица ключевых величин (см. ниже).
 - Автопилот и крафт ракеты — в `auto_pilot&craft/`.
+- Видео полёта: https://drive.google.com/file/d/1ht_lB-3opTu5bJmy-Dk1P2X-wLKmfZ3n/view
 
 ## Как записать полёт
 
