@@ -2,3 +2,6 @@
 __pycache__/
 .DS_Store
 ~$*
+saturn_v_state.json
+.idea/
+*.mp4

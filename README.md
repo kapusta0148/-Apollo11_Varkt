@@ -40,6 +40,12 @@ cd -Apollo11_Varkt
 pip install -r requirements.txt
 python earth_to_moon/saturn_tli.py    # Земля -> Луна: книга earth_to_moon/Saturn-V_TLI.xlsx
 python moon_to_earth/main.py          # Луна -> Земля: книга moon_to_earth/Apollo-11_Return.xlsx + графики results/20-23
+
+# то же в параметрах KSP (Кербин, Муна, ракета из игры)
+python ksp/kerbin_inputs.py                                             # исходные данные из записи полёта
+python earth_to_moon/saturn_tli.py earth_to_moon/Saturn-V_TLI_KSP.xlsx  # Кербин -> Муна
+python moon_to_earth/main.py --ksp                                      # Муна -> Кербин: Apollo-11_Return_KSP.xlsx
+python ksp/compare_with_model.py                                        # графики «модель против KSP»: results/30-33
 ```
 
 Обе части считаются по одной схеме: Python подбирает то, что не решается формулами (жёлтые ячейки),

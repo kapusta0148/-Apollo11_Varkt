@@ -21,16 +21,22 @@ from math import asin, acos, atan2, cos, sin, sinh, acosh, sqrt, pi, radians, de
 from openpyxl import load_workbook
 from openpyxl.styles import Font, PatternFill, Alignment, Border, Side
 from openpyxl.utils import get_column_letter as col
-from scipy.optimize import fsolve, minimize_scalar
+from scipy.optimize import brentq, fsolve, minimize_scalar
 
 TTX, DAT, CALC, TRAJ = "ТТХ", "Данные для расчетов", "Расчет TLI", "Траектория"
 T, DT, TR, CL = (f"'{n}'!" for n in (TTX, DAT, TRAJ, CALC))
 # ячейки листа «Данные для расчетов»
 C = dict(g0="C3", mu="C4", mu_m="C5", Re="C6", Rm="C7", Rsoi="C10", rho0="C12", P0="C13", T0="C14", L="C15", a0="C16",
          D="C17", Htr="C18", h_pad="F6", az="F10", h_po="F11", t_kick="F12", t_tli="F13", t_fly="F14", h_per="F15")
-CD_ROWS = (15, 23)  # таблица Cx(M): столбцы I (M) и J (Cx)
+CD_ROWS = (15, 23)  # таблица Cx(M): столбцы I (M) и J (Cx); последняя строка уточняется по книге
 X = {k: DT + "$" + v[0] + "$" + v[1:] for k, v in C.items()}  # ссылки для формул
 CDM, CDC = (f"{DT}${c}${CD_ROWS[0]}:${c}${CD_ROWS[1]}" for c in "IJ")
+# Таблица атмосферы (необязательная): столбцы T..X листа «Данные для расчетов» со строки 3 - h (км), p (Па),
+# ρ (кг/м³), T (К), скорость звука (м/с). Если она есть (книга для KSP: атмосфера Кербина из игры), давление,
+# плотность, температура и скорость звука берутся линейной интерполяцией по ней, а не по формуле с градиентом.
+ATM_COLS, ATM_ROW0 = ("T", "U", "V", "W", "X"), 3
+ATM = None  # диапазоны столбцов таблицы для формул (заполняет read_inputs)
+NAMES = None  # (центральное тело, спутник) из ячеек C20, C21 - для KSP-книги: («Кербин», «Муна»)
 STEP = 1.0  # номинальный шаг интегрирования на участках S-IC и S-II, с
 N_SIVB, N_TLI = 50, 150  # число шагов на включениях S-IVB
 FONT, HEAD, YELLOW = Font(name="Arial", size=10), PatternFill("solid", fgColor="D9E1F2"), PatternFill("solid", fgColor="FFFF00")
@@ -45,9 +51,29 @@ def num(v):
     return float(str(v).replace(",", ".").replace("*10^", "e")) if isinstance(v, str) else float(v)
 
 
+def table_rows(ws, column, first):
+    """Последняя заполненная строка таблицы в столбце column, начиная со строки first."""
+    r = first
+    while ws[f"{column}{r + 1}"].value is not None:
+        r += 1
+    return r
+
+
 def read_inputs(wb):
+    global CD_ROWS, CDM, CDC, ATM, NAMES
     t, d = wb[TTX], wb[DAT]
     p = {}
+    CD_ROWS = (CD_ROWS[0], table_rows(d, "I", CD_ROWS[0]))
+    CDM, CDC = (f"{DT}${c}${CD_ROWS[0]}:${c}${CD_ROWS[1]}" for c in "IJ")
+    p["ksp"] = isinstance(d[f"{ATM_COLS[0]}{ATM_ROW0}"].value, (int, float))
+    if p["ksp"]:
+        last = table_rows(d, ATM_COLS[0], ATM_ROW0)
+        ATM = [f"{DT}${c}${ATM_ROW0}:${c}${last}" for c in ATM_COLS]
+        tab = [[num(d[f"{c}{r}"].value) for r in range(ATM_ROW0, last + 1)] for c in ATM_COLS]
+        p["atm"] = dict(h=[v * 1e3 for v in tab[0]], P=tab[1], rho=tab[2], T=tab[3], a=tab[4])
+    else:
+        ATM = None
+    NAMES = (d["C20"].value, d["C21"].value) if d["C20"].value else None
     for k, a in C.items():
         assert d[a].value is not None, f"нет исходного значения в «{DAT}»!{a} ({k})"
         p[k] = num(d[a].value)
@@ -83,14 +109,27 @@ def phases(p, par):
 
 
 
+def atm_table(a, h):
+    """T, p, ρ, a по таблице атмосферы: высота ограничивается диапазоном таблицы, интерполяция линейная
+    (как ПОИСКПОЗ(...;1) + ИНДЕКС на листе «Траектория»)."""
+    hs = a["h"]
+    hc = min(max(h, hs[0]), hs[-1])
+    k = min(bisect_right(hs, hc), len(hs) - 1)
+    w = (hc - hs[k - 1]) / (hs[k] - hs[k - 1])
+    return tuple(a[c][k - 1] + w * (a[c][k] - a[c][k - 1]) for c in ("T", "P", "rho", "a"))
+
+
 def derive(p, s, st, mode, par, t_ref):
     """По состоянию (столбцы B..G) считает остальные столбцы строки."""
     t, r, phi, vr, vt, m = (s[c] for c in "BCDEFG")
     h = r - p["Re"]
-    # shortcut: выше тропопаузы изотермическая атмосфера; уточнять (ГОСТ 4401-81), если важны q и нагрев выше 30 км
-    Tk = p["T0"] + p["L"] * min(h, p["Htr"])
-    P = p["P0"] * (Tk / p["T0"]) ** (-p["g0"] / (p["L"] * p["Rg"])) * exp(-p["g0"] * max(h - p["Htr"], 0) / (p["Rg"] * Tk))
-    rho, snd = P / (p["Rg"] * Tk), p["a0"] * sqrt(Tk / p["T0"])
+    if p["ksp"]:  # таблица атмосферы (Кербин): линейная интерполяция, выше таблицы - вакуум
+        Tk, P, rho, snd = atm_table(p["atm"], h)
+    else:
+        # shortcut: выше тропопаузы изотермическая атмосфера; уточнять (ГОСТ 4401-81), если важны q и нагрев выше 30 км
+        Tk = p["T0"] + p["L"] * min(h, p["Htr"])
+        P = p["P0"] * (Tk / p["T0"]) ** (-p["g0"] / (p["L"] * p["Rg"])) * exp(-p["g0"] * max(h - p["Htr"], 0) / (p["Rg"] * Tk))
+        rho, snd = P / (p["Rg"] * Tk), p["a0"] * sqrt(Tk / p["T0"])
     ut = vt - p["wp"] * r
     u = hypot(vr, ut)
     k = bisect_right(p["cd_m"], u / snd)  # номер интервала таблицы Cx(M), как ПОИСКПОЗ(...;1)
@@ -168,14 +207,32 @@ def solve_ascent(p):
             s = ascent(p, dict(par, a=x[0], b=x[1], t3=x[2]), stage1)[-1][1][-1]
             return [(s["C"] - p["r_po"]) / 1e3, s["E"], s["F"] - vc]
 
-        x, _, ok, _ = fsolve(res, [25.0, -25 / 450, 150.0], full_output=True)
-        if ok != 1 or max(abs(v) for v in res(x)) > 0.1:
-            return 1e9
-        best[kick] = dict(par, a=x[0], b=x[1], t3=x[2])
-        return x[2]
+        for x0 in guesses(stage1):
+            x, _, ok, _ = fsolve(res, x0, full_output=True)
+            if ok == 1 and max(abs(v) for v in res(x)) <= 0.1 and 0 < x[2] <= p["tb"][2]:
+                best[kick] = dict(par, a=x[0], b=x[1], t3=x[2])
+                return x[2]
+        return 1e9
 
-    # начальный импульс разворота задаётся на малой скорости, поэтому рабочий диапазон угла узкий
-    kick = minimize_scalar(cost, bounds=(0.2, 0.36), method="bounded", options={"xatol": 2e-3}).x
+    def guesses(stage1):
+        yield [25.0, -25 / 450, 150.0]  # подобрано для Saturn V
+        # общее начальное приближение: тангаж = угол траектории в конце S-IC, к отсечке S-IVB - ноль
+        th0 = stage1[-1][1][-1]["AC"]
+        for f in (0.5, 0.25, 0.75):
+            t3 = f * p["tb"][2]
+            yield [th0, -th0 / (p["tb"][1] + t3), t3]
+
+    if not p["ksp"]:
+        # начальный импульс разворота задаётся на малой скорости, поэтому рабочий диапазон угла узкий
+        bounds = (0.2, 0.36)
+    else:
+        # другая ракета: рабочий диапазон угла ищется перебором, затем уточняется
+        grid = [0.05 * 1.25 ** k for k in range(20)]
+        ok = [k for k in grid if cost(k) < 1e9]
+        assert ok, "программа тангажа не сошлась ни при одном начальном угле разворота"
+        k0 = min(ok, key=cost)
+        bounds = (k0 / 1.25, k0 * 1.25)
+    kick = minimize_scalar(cost, bounds=bounds, method="bounded", options={"xatol": 2e-3}).x
     assert cost(kick) < 1e9, "программа тангажа не сошлась"
     return best[kick]
 
@@ -206,7 +263,7 @@ def conic(p, r0, v0, fpa0, lam):
     rp = h2**2 / mum / (1 + e2)
     a2 = mum / (2 * E2)  # > 0, гипербола
     t_soi = sqrt(a2**3 / mum) * (e2 * sinh(acosh((1 + Rs / a2) / e2)) - acosh((1 + Rs / a2) / e2))
-    return dict(rp=rp, t_all=tb - ta + t_soi)
+    return dict(rp=rp, t_all=tb - ta + t_soi, eps2=eps2)
 
 
 def solve_tli(p, par, s):
@@ -221,13 +278,66 @@ def solve_tli(p, par, s):
         c = conic(p, y["C"], y["AB"], radians(y["AC"]), radians(x[1]))
         return [(c["rp"] - p["Rm"] - p["h_per"] * 1e3) / 1e6, (c["t_all"] - p["t_fly"] * 3600) / 3600]
 
-    # корень с eps2 < 0: облёт Луны против её вращения, как у Apollo
-    x, _, ok, msg = fsolve(res, [305.0, 45.0], full_output=True)
-    assert ok == 1 and max(abs(v) for v in res(x)) < 1e-3, "TLI не сошлось: " + msg
+    if not p["ksp"]:
+        # корень с eps2 < 0: облёт Луны против её вращения, как у Apollo
+        x, _, ok, msg = fsolve(res, [305.0, 45.0], full_output=True)
+        assert ok == 1 and max(abs(v) for v in res(x)) < 1e-3, "TLI не сошлось: " + msg
+    else:
+        # Нужен корень с ε2 < 0: облёт против вращения Муны, орбита у Муны ретроградная - как в полёте KSP.
+        # fsolve по двум переменным здесь уходит из области определения, поэтому подбор вложенный:
+        # для длительности t5 - угол λ1 на ветви ε2 < 0 под высоту периселения, затем t5 под время перелёта.
+        r0, D = p["r_po"], p["D"] * 1e3
+        dv = sqrt(p["mu"] / r0) * (sqrt(2 * D / (r0 + D)) - 1)  # гомановский импульс - для диапазона t5
+        t0 = s["G"] / p["mdot"][2] * (1 - exp(-dv / (p["isp"][2] * p["g0"])))
+
+        def lam_for(t5):
+            y = tli(t5)[0][1][-1]
+            c = lambda lam: conic(p, y["C"], y["AB"], radians(y["AC"]), radians(lam))
+            f = lambda lam: c(lam)["rp"] - p["Rm"] - p["h_per"] * 1e3
+            grid = []
+            for k in range(1, 179):
+                try:
+                    if c(k * 0.5)["eps2"] < 0:
+                        grid.append(k * 0.5)
+                except (ValueError, AssertionError):
+                    pass
+            for a, b in zip(grid, grid[1:]):
+                if b - a < 0.6 and f(a) * f(b) < 0:
+                    return brentq(f, a, b, xtol=1e-10)
+            raise AssertionError(f"TLI: при t5 = {t5:.1f} с нет пролёта с ε2 < 0 на высоте периселения")
+
+        def t_err(t5):
+            y = tli(t5)[0][1][-1]
+            return conic(p, y["C"], y["AB"], radians(y["AC"]), radians(lam_for(t5)))["t_all"] - p["t_fly"] * 3600
+
+        pts = []
+        for k in range(50):  # перебор длительности от гомановской вверх: время перелёта убывает с ростом t5
+            t5 = t0 * (0.95 + 0.01 * k)
+            try:
+                pts.append((t5, t_err(t5)))
+            except AssertionError:
+                continue
+            if len(pts) > 1 and pts[-2][1] * pts[-1][1] < 0:
+                break
+        else:
+            raise AssertionError("TLI: время перелёта вне диапазона - проверьте «Данные для расчетов»!F14")
+        t5 = brentq(t_err, pts[-2][0], pts[-1][0], xtol=1e-9)
+        x = (t5, lam_for(t5))
     return dict(par, t5=x[0], lam=x[1]), tli(x[0])
 
 
 # --- запись в Excel ---
+
+def atm_formulas(i):
+    """Столбцы I..L листа «Траектория» по таблице атмосферы: высота ограничивается диапазоном таблицы,
+    номер интервала - ПОИСКПОЗ(...;1) (не дальше предпоследней строки), интерполяция линейная."""
+    h, n = ATM[0], f"ROWS({ATM[0]})"
+    hc = f"MIN(MAX(H{i},INDEX({h},1)),INDEX({h},{n}))"
+    k = f"MIN(MATCH({hc},{h},1),{n}-1)"
+    lin = lambda c: (f"=INDEX({c},{k})+({hc}-INDEX({h},{k}))*(INDEX({c},{k}+1)-INDEX({c},{k}))"
+                     f"/(INDEX({h},{k}+1)-INDEX({h},{k}))")
+    return dict(I=lin(ATM[3]), J=lin(ATM[1]), K=lin(ATM[2]), L=lin(ATM[4]))
+
 
 def write_traj(wb, flight, K):
     """Лист «Траектория»: все ячейки, кроме названий участков, - формулы. Возвращает {участок: (первая, последняя строка)}."""
@@ -264,10 +374,11 @@ def write_traj(wb, flight, K):
                      "lin": f"=RADIANS({K['pa']}+{K['pb']}*(B{i}-{K['tb'][0]}))"}[mode]
             f.update(
                 H=f"=(C{i}-{X['Re']}*1000)/1000",
-                I=f"={X['T0']}+{X['L']}*MIN(H{i}*1000,{X['Htr']})",
-                J=f"={X['P0']}*(I{i}/{X['T0']})^(-{X['g0']}/({X['L']}*{K['Rg']}))*EXP(-{X['g0']}*MAX(H{i}*1000-{X['Htr']},0)/({K['Rg']}*I{i}))",
-                K=f"=J{i}/({K['Rg']}*I{i})",
-                L=f"={X['a0']}*SQRT(I{i}/{X['T0']})",
+                **(atm_formulas(i) if ATM else dict(
+                    I=f"={X['T0']}+{X['L']}*MIN(H{i}*1000,{X['Htr']})",
+                    J=f"={X['P0']}*(I{i}/{X['T0']})^(-{X['g0']}/({X['L']}*{K['Rg']}))*EXP(-{X['g0']}*MAX(H{i}*1000-{X['Htr']},0)/({K['Rg']}*I{i}))",
+                    K=f"=J{i}/({K['Rg']}*I{i})",
+                    L=f"={X['a0']}*SQRT(I{i}/{X['T0']})")),
                 M=f"=F{i}-{K['wp']}*C{i}",
                 N=f"=SQRT(E{i}^2+M{i}^2)",
                 O=f"=N{i}/L{i}",
@@ -507,14 +618,40 @@ def write_calc(wb, p, par, flight):
     put(RIGHT, "t_soi", "Время от входа в сферу действия до периселения", f"=SQRT({R['a2']}^3/{MUM})*({R['e2']}*SINH({R['F2']})-{R['F2']})/3600", "ч")
     put(RIGHT, "t_all", "Время перелёта: отсечка TLI - периселений", f"={R['t1']}+{R['t_soi']}", "ч", f"цель: «{DAT}»!F14")
     put(RIGHT, "get", "Полётное время в периселении", f"={R['t_cut']}/3600+{R['t_all']}", "ч", "от старта")
-    put(RIGHT, "utc", "Дата и время периселения, UTC", f"={DT}F7+{DT}F8+{R['get']}/24", "", "дата и время старта + полётное время", "dd.mm.yyyy hh:mm")
+    if p["ksp"]:  # в KSP календаря нет: время - UT игры в секундах (F7 - UT отрыва от стола)
+        put(RIGHT, "utc", "UT периселения (время игры)", f"={DT}F7+{R['get']}*3600", "с", "UT старта + полётное время", "0")
+    else:
+        put(RIGHT, "utc", "Дата и время периселения, UTC", f"={DT}F7+{DT}F8+{R['get']}/24", "", "дата и время старта + полётное время", "dd.mm.yyyy hh:mm")
     put(RIGHT, "dv_loi", "ΔV торможения на круговую орбиту Луны", f"=({R['vp']}-SQRT({MUM}/{R['rp']}))*1000", "м/с",
         "справочно: выполняет двигатель корабля, не S-IVB", "0")
     close(RIGHT)
 
     for letter, width in CALC_W.items():
         ws.column_dimensions[letter].width = width
+    if NAMES:
+        rename_bodies(wb)
     return R, rows
+
+
+# Подписи «Земля/Луна» -> названия тел из книги (KSP: «Кербин/Муна»). Только текст, формулы не трогаются.
+BODY_WORDS = {"Кербин": (("Земля", "Кербин"), ("Земли", "Кербина"), ("Земле", "Кербину"), ("Землю", "Кербин"),
+                         ("Землёй", "Кербином"), ("Земной", "Кербина")),
+              "Муна": (("Луна", "Муна"), ("Луны", "Муны"), ("Луне", "Муне"), ("Луну", "Муну"), ("Луной", "Муной"),
+                       ("лунн", "мунн"))}
+
+
+def rename_bodies(wb):
+    planet, moon = NAMES
+    pairs = list(BODY_WORDS.get(planet, ())) + list(BODY_WORDS.get(moon, ()))
+    pairs += [("как у Apollo", "как у Apollo 11"), ("выполняет двигатель корабля, не S-IVB", "в полёте KSP её выполнила S-IVB")]
+    for name in (CALC, TRAJ):
+        for row in wb[name].iter_rows():
+            for c in row:
+                if isinstance(c.value, str) and not c.value.startswith("="):
+                    v = c.value
+                    for a, b in pairs:
+                        v = v.replace(a, b)
+                    c.value = v
 
 
 def main(src, dst):
@@ -538,6 +675,7 @@ def main(src, dst):
 
     R, rows = write_calc(wb, p, par, flight)
     wb.save(dst)
+    print(f"Cx(M): строки {CD_ROWS[0]}-{CD_ROWS[1]}; атмосфера: " + ("таблица" if p["ksp"] else "формула"))
     print(f"орбита {p['h_po']:.0f} км: t = {orbit['B']:.1f} с, топлива S-IVB осталось {(orbit['G'] - p['dry'][2] - p['payload']) / 1e3:.1f} т")
     print(f"TLI: {par['t5']:.1f} с, V = {end['AB']:.1f} м/с, остаток топлива {left / 1e3:.2f} т" + ("" if left >= 0 else "  <-- ТОПЛИВА НЕ ХВАТАЕТ"))
     print("записано:", dst, "- откройте в Excel, формулы пересчитаются при открытии")
