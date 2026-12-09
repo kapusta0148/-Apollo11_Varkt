@@ -27,6 +27,7 @@ Apollo 11 — первая высадка человека на Луну. Рак
 ```
 -Apollo11_Varkt/
 ├── README.md               ← Описание проекта
+├── main.py                 ← запуск всего расчёта
 ├── requirements.txt        ← зависимости Python
 ├── earth_to_moon/          ← расчёт участка Земля → Луна
 ├── moon_to_earth/          ← расчёт участка Луна → Земля 
@@ -42,15 +43,29 @@ Apollo 11 — первая высадка человека на Луну. Рак
 git clone https://github.com/<ваш-аккаунт>/-Apollo11_Varkt.git
 cd -Apollo11_Varkt
 pip install -r requirements.txt
-python earth_to_moon/saturn_tli.py    # Земля -> Луна: книга earth_to_moon/Saturn-V_TLI.xlsx
-python moon_to_earth/main.py          # Луна -> Земля: книга moon_to_earth/Apollo-11_Return.xlsx + графики results/20-23
-
-# то же в параметрах KSP (Кербин, Муна, ракета из игры)
-python ksp/kerbin_inputs.py                                             # исходные данные из записи полёта
-python earth_to_moon/saturn_tli.py earth_to_moon/Saturn-V_TLI_KSP.xlsx  # Кербин -> Муна
-python moon_to_earth/main.py --ksp                                      # Муна -> Кербин: Apollo-11_Return_KSP.xlsx
-python ksp/compare_with_model.py                                        # графики «модель против KSP»: results/30-33
+python main.py          # Земля -> Луна и Луна -> Земля: книги Excel + графики results/20-23
+python main.py --ksp    # то же + расчёт в параметрах KSP и сравнение с полётом: results/30-33
 ```
+
+`main.py` запускает по очереди:
+
+| Шаг | Скрипт | Результат |
+|---|---|---|
+| Земля -> Луна | `earth_to_moon/saturn_tli.py` | `earth_to_moon/Saturn-V_TLI.xlsx` |
+| Луна -> Земля | `moon_to_earth/apollo_return.py` + `plots.py` | `moon_to_earth/Apollo-11_Return.xlsx`, `results/20-23` |
+| Кербин -> Муна (`--ksp`) | `earth_to_moon/saturn_tli.py earth_to_moon/Saturn-V_TLI_KSP.xlsx` | `earth_to_moon/Saturn-V_TLI_KSP.xlsx` |
+| Муна -> Кербин (`--ksp`) | `moon_to_earth/apollo_return.py --ksp` | `moon_to_earth/Apollo-11_Return_KSP.xlsx` |
+| Сравнение с полётом (`--ksp`) | `ksp/compare_with_model.py` | `results/30-33` |
+
+Порядок важен: расчёт Луна -> Земля берёт константы из книги Земля -> Луна.
+Каждый скрипт можно запустить и отдельно той же командой из таблицы.
+
+Исходные данные KSP-книги (`Saturn-V_TLI_KSP.xlsx`, листы «ТТХ» и «Данные для расчетов») берутся из записи
+полёта и в `main.py` не пересчитываются. После новой записи полёта их обновляет `python ksp/kerbin_inputs.py`;
+он перезаписывает эти листы целиком.
+
+В PyCharm: конфигурация запуска для `main.py`, рабочая папка — корень проекта, в поле Parameters ничего
+или `--ksp`. Комментарии после `#` из команд выше в Parameters не копируйте: PyCharm передаст их скрипту.
 
 Обе части считаются по одной схеме: Python подбирает то, что не решается формулами (жёлтые ячейки),
 а траектории и расчёт записываются в книги Excel формулами. Расчёт Луна -> Земля берёт константы и высоту
