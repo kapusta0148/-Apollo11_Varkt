@@ -9,7 +9,7 @@ import csv
 import json
 import os
 import sys
-from math import pi, sqrt, asin, degrees
+from math import pi, sqrt
 
 from openpyxl import load_workbook
 from openpyxl.styles import Font, PatternFill, Alignment, Border, Side
