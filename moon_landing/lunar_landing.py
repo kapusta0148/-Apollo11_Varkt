@@ -1,9 +1,9 @@
 """Apollo 11: спуск и посадка лунного модуля «Eagle» - от начала торможения (PDI) до касания поверхности.
 
-    python moon_landing/lunar_landing.py          Apollo 11: книга moon_landing/Apollo-11_Landing.xlsx
+    python moon_landing/lunar_landing.py          KSP: книга moon_landing/Apollo-11_Landing_KSP.xlsx
     python moon_landing/lunar_landing.py --ksp    KSP (посадка на Муну): книга moon_landing/Apollo-11_Landing_KSP.xlsx
 
-Константы Луны берутся из книги Земля -> Луна (лист «Данные для расчетов»), данные LM и спуска - с листа
+Константы Муны берутся из книги Кербин -> Муна (лист «Данные для расчетов»), данные LM и спуска - с листа
 «Исходные данные» этой книги. Траектория записывается на лист «Посадка» формулами Excel; программа тангажа
 на торможении, которую формулами не найти, подбирается в Python по той же разностной схеме.
 """
@@ -47,18 +47,18 @@ INPUTS, ROWS, X = [], {}, {}
 
 def shared_inputs(book):
     sat = f"{book} «{SRC_SHEET}»!"
-    return ("1. Общие константы - из расчёта Земля -> Луна (обновляются при каждом запуске)", [
+    return ("1. Общие константы - из расчёта Кербин -> Муна (обновляются при каждом запуске)", [
         ("g0", "Ускорение свободного падения g0", None, "м/с²", 1, "м/с²", sat + "C3"),
-        ("mu_m", "Гравитационный параметр " + ("Муны" if KSP else "Луны"), None, "км³/с²", 1e9, "м³/с²", sat + "C5"),
-        ("Rm", "Средний радиус " + ("Муны" if KSP else "Луны"), None, "км", 1e3, "м", sat + "C7"),
+        ("mu_m", "Гравитационный параметр Муны", None, "км³/с²", 1e9, "м³/с²", sat + "C5"),
+        ("Rm", "Средний радиус Муны", None, "км", 1e3, "м", sat + "C7"),
     ])
 
 
 def inputs_apollo():
     return [
         shared_inputs("Saturn-V_TLI.xlsx"),
-        ("2. Луна и место посадки", [
-            ("T_rot", "Период вращения Луны (сидерический)", 27.321661, "сут", 86400, "с", "справочник"),
+        ("2. Муна и место посадки", [
+            ("T_rot", "Период вращения Муны (сидерический)", 27.321661, "сут", 86400, "с", "справочник"),
             ("lat", "Широта места посадки", 0.6875, "град", 1, "град", MR + ": 0°41′15″ с. ш."),
             ("h_site", "Высота места посадки над средним радиусом", 0, "м", 1, "м",
              "допущение: высоты Apollo отсчитываются от уровня места посадки"),
@@ -147,7 +147,7 @@ def inputs_ksp():
     tel = f"ksp/logs/{os.path.basename(LOG)}/telemetry.csv"
     at = lambda t: f"{tel}, T+{t:.1f} с"
     return [
-        shared_inputs("Saturn-V_TLI_KSP.xlsx"),
+        shared_inputs("Saturn-V_TLI.xlsx"),
         ("2. Муна и место посадки", [
             ("T_rot", "Период вращения Муны", k["T_rot"], "с", 1, "с", "vessel_start.json (kRPC)"),
             ("lat", "Широта места посадки", round(k["lat"], 4), "град", 1, "град", at(k["t_land"])),
@@ -185,7 +185,7 @@ def inputs_ksp():
 def setup(ksp):
     global KSP, SRC, OUT, INPUTS, ROWS, X
     KSP = ksp
-    SRC = os.path.join(ROOT, "earth_to_moon", "Saturn-V_TLI_KSP.xlsx" if ksp else "Saturn-V_TLI.xlsx")
+    SRC = os.path.join(ROOT, "earth_to_mun", "Saturn-V_TLI.xlsx")
     OUT = os.path.join(HERE, "Apollo-11_Landing_KSP.xlsx" if ksp else "Apollo-11_Landing.xlsx")
     INPUTS = inputs_ksp() if ksp else inputs_apollo()
     ROWS, r = {}, 3
@@ -256,7 +256,7 @@ def read_inputs(ws):
             p[key] = get_s(d) if factor is None else num(d) * factor
     # производные величины (те же формулы - в блоке 1 листа «Расчет посадки»)
     p["r_site"] = p["Rm"] + p["h_site"]
-    p["v_rot"] = -2 * pi / p["T_rot"] * p["r_site"] * cos(radians(p["lat"]))  # орбита - против вращения Луны
+    p["v_rot"] = -2 * pi / p["T_rot"] * p["r_site"] * cos(radians(p["lat"]))  # орбита - против вращения Муны
     p["vt0"] = sqrt(p["v0"] ** 2 - p["vr0"] ** 2)
     return p
 
@@ -694,7 +694,7 @@ def main(ksp=False, path=None, verbose=True):
     hg = flight[nb - 1][1][-1]
     k4 = [r["R"] for _, seg in flight[nb:] for r in seg]
     if verbose:
-        body = "Муны" if KSP else "Луны"
+        body = "Муны"
         print(f"торможение: ψ = {par['a']:.3f}° + {par['b']:.5f}°/с·t" + (f", тяга {par['k'] * 100:.1f} %" if KSP else ""))
         print(f"конец торможения: t = {hg['B']:.1f} с, h = {hg['H']:.1f} м, Vr = {hg['E']:.2f} м/с, "
               f"Vгор = {hg['O']:.2f} м/с, m = {hg['G']:.1f} кг")
@@ -708,7 +708,7 @@ def main(ksp=False, path=None, verbose=True):
 
 
 if __name__ == "__main__":
-    ksp = "--ksp" in sys.argv
+    ksp = True
     p, par, flight = main(ksp)
     if not ksp:  # для KSP график «модель против полёта» строит ksp/compare_with_model.py
         print("график:", os.path.relpath(plot(p, flight, os.path.join(ROOT, "results")), ROOT))

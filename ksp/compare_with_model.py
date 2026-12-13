@@ -23,7 +23,7 @@ import matplotlib.pyplot as plt
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.normpath(os.path.join(HERE, ".."))
 OUT = os.path.join(ROOT, "results")
-TLI_BOOK = os.path.join(ROOT, "earth_to_moon", "Saturn-V_TLI_KSP.xlsx")
+TLI_BOOK = os.path.join(ROOT, "earth_to_mun", "Saturn-V_TLI.xlsx")
 G0 = 9.80665
 ROCKET, LM = "saturn V", "Eagle"  # названия кораблей в телеметрии (KSP переименовывает их после расстыковки)
 
@@ -81,7 +81,7 @@ class Flight:
 
 def run_model():
     """Расчёты в параметрах KSP (saturn_tli.py и lunar_landing.py --ksp); книги пишутся во временную папку."""
-    sys.path[:0] = [os.path.join(ROOT, "earth_to_moon"), os.path.join(ROOT, "moon_landing")]
+    sys.path[:0] = [os.path.join(ROOT, "earth_to_mun"), os.path.join(ROOT, "moon_landing")]
     import saturn_tli
     import lunar_landing
     with tempfile.TemporaryDirectory() as tmp, contextlib.redirect_stdout(io.StringIO()):

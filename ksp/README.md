@@ -1,7 +1,7 @@
 # KSP
 
 - `ksp_logger.py` — пишет телеметрию полёта из KSP через мод kRPC (работает параллельно с автопилотом).
-- `kerbin_inputs.py` — исходные данные расчётов в параметрах KSP из записи полёта: книга `earth_to_moon/Saturn-V_TLI_KSP.xlsx`.
+- `kerbin_inputs.py` — исходные данные расчётов в параметрах KSP из записи полёта: книга `earth_to_mun/Saturn-V_TLI.xlsx`.
 - `compare_with_model.py` — графики «модель против KSP» и таблица ключевых величин (см. ниже).
 - Автопилот и крафт ракеты — в `auto_pilot&craft/`.
 - Видео полёта: https://drive.google.com/file/d/1ht_lB-3opTu5bJmy-Dk1P2X-wLKmfZ3n/view
@@ -88,7 +88,7 @@ python ksp/ksp_logger.py --snapshot
 python ksp/compare_with_model.py            # последняя папка в ksp/logs; можно указать папку лога
 ```
 
-Скрипт заново считает модель в параметрах KSP (`saturn_tli.py` по `Saturn-V_TLI_KSP.xlsx` и
+Скрипт заново считает модель в параметрах KSP (`saturn_tli.py` по `earth_to_mun/Saturn-V_TLI.xlsx` и
 `lunar_landing.py --ksp`; книги не перезаписываются), читает `telemetry.csv` и `events.csv` и кладёт в `results/`:
 
 | Файл | Что на нём |

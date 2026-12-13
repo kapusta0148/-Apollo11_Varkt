@@ -1,8 +1,8 @@
-"""Исходные данные расчёта Земля -> Луна в параметрах KSP: Кербин, Муна и ракета из игры.
+"""Исходные данные расчёта Кербин -> Муна: параметры KSP и ракета из игры.
 
     python ksp/kerbin_inputs.py [папка_лога]          по умолчанию - последняя папка в ksp/logs
 
-Пишет earth_to_moon/Saturn-V_TLI_KSP.xlsx (листы «ТТХ» и «Данные для расчетов») по записи полёта.
+Обновляет earth_to_mun/Saturn-V_TLI.xlsx (листы «ТТХ» и «Данные для расчетов») по записи полёта.
 """
 
 import csv
@@ -12,12 +12,13 @@ import sys
 from math import pi, sqrt
 
 from openpyxl import load_workbook
+from openpyxl.cell.cell import MergedCell
 from openpyxl.styles import Font, PatternFill, Alignment, Border, Side
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.normpath(os.path.join(HERE, ".."))
-SRC = os.path.join(ROOT, "earth_to_moon", "Saturn-V_TLI.xlsx")
-DST = os.path.join(ROOT, "earth_to_moon", "Saturn-V_TLI_KSP.xlsx")
+SRC = os.path.join(ROOT, "earth_to_mun", "Saturn-V_TLI.xlsx")
+DST = SRC
 G0 = 9.80665           # стандартное ускорение: KSP пересчитывает удельный импульс в расход с ним же
 R_AIR = 287.058        # газовая постоянная воздуха KSP: 8,3144598 / 0,0289644 Дж/(кг·К)
 GAMMA = 1.4            # показатель адиабаты воздуха Кербина
@@ -108,45 +109,71 @@ def atmosphere(snap):
     return rows
 
 
-def put(ws, addr, value, font=FONT, fmt=None):
+def put(ws, addr, value, font=None, fmt=None):
     c = ws[addr]
-    c.value, c.font = value, font
+    c.value = value
+    if font is not None:
+        c.font = font
     if fmt:
         c.number_format = fmt
     return c
 
 
 def write_ttx(wb, snap, st, f):
-    del wb["ТТХ"]                       # лист реального Saturn V не подходит: пишем заново в тех же ячейках
-    ws = wb.create_sheet("ТТХ", 0)
+    # Лист «ТТХ» является оформленным шаблоном. Не удалять его: удаление и
+    # создание листа заново уничтожает объединения, границы, ширины столбцов
+    # и высоты строк исходного листа Saturn V.
+    if "ТТХ" not in wb.sheetnames:
+        raise RuntimeError("В книге отсутствует лист «ТТХ» — нужен исходный шаблон")
+    ws = wb["ТТХ"]
+    required_merges = {"B1:C1", "E1:G1", "A2:A6", "A7:A19", "A20:A32", "A33:A44",
+                       "E2:E12", "E13:E23", "E24:E30"}
+    actual_merges = {str(rng) for rng in ws.merged_cells.ranges}
+    missing = required_merges - actual_merges
+    if missing:
+        raise RuntimeError(
+            "Лист «ТТХ» не соответствует оформленному шаблону; отсутствуют объединения: "
+            + ", ".join(sorted(missing))
+        )
+    # Очищаем только содержимое, не трогая стили, объединения и размеры.
+    for row in ws.iter_rows(min_row=1, max_row=44, min_col=1, max_col=7):
+        for cell in row:
+            if not isinstance(cell, MergedCell):
+                cell.value = None
     s1, s2, s3, e1, e2, e3 = (st[k] for k in ("s1", "s2", "s3", "e1", "e2", "e3"))
     n1, n2, n3 = (s["engines"][next(iter(s["engines"]))]["count"] for s in (s1, s2, s3))
     burned = snap["total_mass"] - f["m_liftoff"]                          # сгорело на фиксаторах
     F1v, F1s = n1 * e1["vacuum_thrust"], n1 * e1["vacuum_thrust"] * e1["isp_sea_level"] / e1["isp_vacuum"]
     dry_all = s1["dry_mass"] + s2["dry_mass"] + s3["dry_mass"] + st["payload"]
     rows = [
-        ("B1", "ТТХ «Saturn V» в KSP (Saturn-V.craft, данные игры: ksp/logs/…/vessel_start.json)", BOLD),
-        ("E1", "Двигатели (KSP 1.12.5)", BOLD),
+        ("B1", "ТТХ SATURN-V в KSP: Кербин → Муна", BOLD),
+        ("E1", "ТТХ двигателей KSP", BOLD),
         ("A2", "Ракета-носитель", BOLD),
-        ("B3", "Число деталей"), ("C3", snap["parts_count"]),
-        ("B4", "Стартовый вес на столе, т"), ("C4", round(snap["total_mass"] / 1e3, 3)),
-        ("B5", "Сухие веса ступеней + полезная нагрузка, т"), ("C5", round(dry_all / 1e3, 3)),
+        ("B2", "Число деталей"), ("C2", snap["parts_count"]),
+        ("B3", "Стартовый вес на столе, т"), ("C3", round(snap["total_mass"] / 1e3, 3)),
+        ("B4", "Вес при отрыве от стола, т"), ("C4", "=C10+C22+C35+(C5-C12-C24-C37)"),
+        ("B5", "Сухой вес ступеней + полезная нагрузка, т"), ("C5", round(dry_all / 1e3, 3)),
         ("D5", "полезная нагрузка (CSM + LM + САС) = C5 − C12 − C24 − C37"),
-        ("B6", "Вес при отрыве от стола, т"), ("C6", "=C10+C22+C35+(C5-C12-C24-C37)"),
+        ("B6", "Полезная нагрузка, т"), ("C6", "=C5-C12-C24-C37"),
         ("A7", "ПЕРВАЯ СТУПЕНЬ (S-IC)", BOLD),
-        ("B8", "Двигательная установка"), ("C8", f"{n1} × KE-1 «Mastodon»"),
-        ("B9", "Топливо в баках, т"), ("C9", round(s1["propellant"] / 1e3, 3)),
-        ("D9", "Size4.Tank.04 заправлен на 40 % + адаптер Size4.EngineAdapter.01"),
-        ("B10", "Вес при отрыве, т"), ("C10", "=C11+C12"),
+        ("B7", "Двигательная установка"), ("C7", f"{n1} × KE-1 «Mastodon»"),
+        ("B8", "Топливо в баках, т"), ("C8", round(s1["propellant"] / 1e3, 3)),
+        ("D8", "Size4.Tank.04 заправлен на 40 % + адаптер Size4.EngineAdapter.01"),
+        ("B9", "Вес при отрыве, т"), ("C9", "=C11+C12"),
+        ("B10", "Топливо на фиксаторах, т"), ("C10", round(burned / 1e3, 3)),
         ("B11", "Топливо в полёте, т"), ("C11", round((s1["propellant"] - burned) / 1e3, 3)),
         ("D11", f"{burned / 1e3:.2f} т сгорает за {f['t_hold']:.1f} с работы на фиксаторах (events.csv)"),
         ("B12", "Сухой вес, т"), ("C12", round(s1["dry_mass"] / 1e3, 3)),
+        ("B13", "Число двигателей"), ("C13", n1),
+        ("B14", "Топливо"), ("C14", "жидкий O₂/RP-1 (KSP)"),
         ("B17", "Тяга у земли, тс"), ("C17", round(F1s / TF, 3)), ("D17", f"{F1s / 1e3:.1f} кН"),
         ("B18", "Тяга в вакууме, тс"), ("C18", round(F1v / TF, 3)), ("D18", f"{F1v / 1e3:.1f} кН"),
         ("B19", "Продолжительность работы, с"), ("C19", "=C11*G3/C17"),
         ("A20", "ВТОРАЯ СТУПЕНЬ (S-II)", BOLD),
-        ("B21", "Двигательная установка"), ("C21", f"{n2} × RE-I2 «Skiff»"),
+        ("B20", "Двигательная установка"), ("C20", f"{n2} × RE-I2 «Skiff»"),
+        ("B21", "Топливо в баках, т"), ("C21", round(s2["propellant"] / 1e3, 3)),
         ("B22", "Стартовый вес, т"), ("C22", "=C24+C26"),
+        ("B23", "Число двигателей"), ("C23", n2),
         ("B24", "Сухой вес, т"), ("C24", round(s2["dry_mass"] / 1e3, 3)),
         ("D24", "с межступенчатым обтекателем fairingSize4"),
         ("B26", "Вес топлива, т"), ("C26", round(s2["propellant"] / 1e3, 3)), ("D26", "Size4.Tank.03 заправлен на 40 %"),
@@ -155,8 +182,10 @@ def write_ttx(wb, snap, st, f):
         ("B31", "Продолжительность работы, с"), ("C31", "=C26*C32/C30"),
         ("B32", "Удельный импульс в вакууме, с"), ("C32", e2["isp_vacuum"]),
         ("A33", "ТРЕТЬЯ СТУПЕНЬ (S-IVB)", BOLD),
-        ("B34", "Двигательная установка"), ("C34", f"{n3} × RE-I2 «Skiff»"),
+        ("B33", "Двигательная установка"), ("C33", f"{n3} × RE-I2 «Skiff»"),
+        ("B34", "Топливо в баках, т"), ("C34", round(s3["propellant"] / 1e3, 3)),
         ("B35", "Стартовый вес, т"), ("C35", "=C37+C39"),
+        ("B36", "Число двигателей"), ("C36", n3),
         ("B37", "Сухой вес, т"), ("C37", round(s3["dry_mass"] / 1e3, 3)),
         ("D37", "с обтекателем SLA fairingSize3 и развязывателем LM"),
         ("B39", "Вес топлива, т"), ("C39", round(s3["propellant"] / 1e3, 3)), ("D39", "Kerbodyne S3-7200"),
@@ -164,28 +193,27 @@ def write_ttx(wb, snap, st, f):
         ("D42", f"{n3 * e3['vacuum_thrust'] / 1e3:.1f} кН"),
         ("B43", "Продолжительность работы, с"), ("C43", "=C39*C44/C42"),
         ("B44", "Удельный импульс в вакууме, с"), ("C44", e3["isp_vacuum"]),
-        ("E2", "KE-1 «Mastodon» (S-IC)", BOLD),
+        ("E2", "ЖРД KE-1 «Mastodon» — S-IC", BOLD),
+        ("F2", "Топливо"), ("G2", "жидкий O₂/RP-1"),
         ("F3", "Удельный импульс у земли, с"), ("G3", e1["isp_sea_level"]),
         ("F4", "Удельный импульс в вакууме, с"), ("G4", e1["isp_vacuum"]),
         ("F5", "Тяга в вакууме одного двигателя, кН"), ("G5", e1["vacuum_thrust"] / 1e3),
-        ("E7", "RE-I2 «Skiff» (S-II, S-IVB)", BOLD),
-        ("F8", "Удельный импульс у земли, с"), ("G8", e2["isp_sea_level"]),
-        ("F9", "Удельный импульс в вакууме, с"), ("G9", e2["isp_vacuum"]),
-        ("F10", "Тяга в вакууме одного двигателя, кН"), ("G10", e2["vacuum_thrust"] / 1e3),
-        ("E12", "Корабль (полезная нагрузка)", BOLD),
-        ("F13", "CSM: RE-J10 «Wolfhound», тяга, кН"), ("G13", 375.0),
-        ("F14", "LM, посадочная ступень: LV-909 «Terrier», кН"), ("G14", 60.0),
-        ("F15", "LM, взлётная ступень: 48-7S «Spark», кН"), ("G15", 20.0),
-        ("F16", "Масса полезной нагрузки, т"), ("G16", round(st["payload"] / 1e3, 3)),
+        ("F6", "Число двигателей"), ("G6", n1),
+        ("E13", "ЖРД RE-I2 «Skiff» — S-II", BOLD),
+        ("F13", "Удельный импульс у земли, с"), ("G13", e2["isp_sea_level"]),
+        ("F14", "Удельный импульс в вакууме, с"), ("G14", e2["isp_vacuum"]),
+        ("F15", "Тяга в вакууме одного двигателя, кН"), ("G15", e2["vacuum_thrust"] / 1e3),
+        ("F16", "Число двигателей"), ("G16", n2),
+        ("E24", "ЖРД RE-I2 «Skiff» — S-IVB", BOLD),
+        ("F24", "Удельный импульс в вакууме, с"), ("G24", e3["isp_vacuum"]),
+        ("F25", "Тяга в вакууме одного двигателя, кН"), ("G25", e3["vacuum_thrust"] / 1e3),
+        ("F26", "Число двигателей"), ("G26", n3),
+        ("F28", "Масса полезной нагрузки, т"), ("G28", round(st["payload"] / 1e3, 3)),
     ]
     for item in rows:
         addr, v = item[0], item[1]
-        put(ws, addr, v, item[2] if len(item) > 2 else FONT)
-    for c in ("C11", "C12", "C17", "C18", "C24", "C26", "C30", "C32", "C37", "C39", "C42", "C44", "C5", "G3"):
-        ws[c].fill = PatternFill("solid", fgColor="E2EFDA")  # ячейки, которые читает saturn_tli.py
-    ws.column_dimensions["B"].width = 44
-    ws.column_dimensions["D"].width = 58
-    ws.column_dimensions["F"].width = 44
+        # Стиль уже задан исходным шаблоном «ТТХ»; меняем только значение.
+        put(ws, addr, v)
 
 
 def write_data(wb, snap, f):
@@ -282,9 +310,9 @@ def main(log=None):
     f = flight_facts(log)
     st = stages(snap)
     wb = load_workbook(SRC)
-    for name in list(wb.sheetnames):
-        if name not in ("ТТХ", "Данные для расчетов"):
-            del wb[name]
+    # Не удаляем расчётные листы и прочие материалы книги. «Расчет TLI» и
+    # «Траектория» обновляются отдельным saturn_tli.py; их удаление здесь
+    # приводило к потере результатов при повторной адаптации книги.
     write_ttx(wb, snap, st, f)
     write_data(wb, snap, f)
     wb.save(DST)
