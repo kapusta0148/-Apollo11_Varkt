@@ -2,6 +2,8 @@
 
     python ksp/compare_with_model.py [папка_лога]       по умолчанию - последняя папка в ksp/logs
 
+Модель посадки считается по тому же логу, с которым идёт сравнение.
+
 Сравниваются выведение на опорную орбиту, импульс TLI и посадка на Муну.
 Результат: results/30_ksp_ascent.png, 31_ksp_tli.png, 32_ksp_landing.png, 33_ksp_landing_autopilot.png
 и results/30_ksp_comparison.csv.
@@ -43,8 +45,13 @@ plt.rcParams.update({
 
 
 def latest_log():
+    """Последняя папка в ksp/logs, где записана посадка (в events.csv есть касание «-> landed»)."""
     logs = os.path.join(HERE, "logs")
-    return os.path.join(logs, sorted(d for d in os.listdir(logs) if os.path.isdir(os.path.join(logs, d)))[-1])
+    for d in sorted(os.listdir(logs), reverse=True):
+        ev = os.path.join(logs, d, "events.csv")
+        if os.path.isfile(ev) and "-> landed" in open(ev, encoding="utf-8").read():
+            return os.path.join(logs, d)
+    raise SystemExit("в ksp/logs нет записи полёта с посадкой")
 
 
 class Flight:
@@ -79,14 +86,14 @@ class Flight:
         return self.mass[i]
 
 
-def run_model():
-    """Расчёты в параметрах KSP (saturn_tli.py и lunar_landing.py --ksp); книги пишутся во временную папку."""
-    sys.path[:0] = [os.path.join(ROOT, "earth_to_mun"), os.path.join(ROOT, "moon_landing")]
+def run_model(log):
+    """Расчёты в параметрах KSP (saturn_tli.py и lunar_landing.py); книги пишутся во временную папку."""
+    sys.path[:0] = [os.path.join(ROOT, "earth_to_mun"), os.path.join(ROOT, "mun_landing")]
     import saturn_tli
     import lunar_landing
     with tempfile.TemporaryDirectory() as tmp, contextlib.redirect_stdout(io.StringIO()):
         p1, par1, flight, _, _ = saturn_tli.main(TLI_BOOK, os.path.join(tmp, "tli.xlsx"))
-        p3, par3, land = lunar_landing.main(ksp=True, path=os.path.join(tmp, "landing.xlsx"), verbose=False)
+        p3, par3, land = lunar_landing.main(path=os.path.join(tmp, "landing.xlsx"), verbose=False, log_dir=log)
     k_ap, land_ap = lunar_landing.autopilot_check(p3)
     return dict(p1=p1, par1=par1, flight=flight, p3=p3, par3=par3, land=land, k_ap=k_ap, land_ap=land_ap)
 
@@ -128,7 +135,7 @@ def plot_ascent(m, fl):
     tk = fl.met[k]
     seps = [float(e["met"]) for e in fl.events if e["event"] == "parts" and 1 < float(e["met"]) < 360]
     fig, axs = plt.subplots(2, 3, figsize=(14, 7.4))
-    xl = "Время от отрыва от стола, с"
+    xl = "Время от старта с Кербина, с"
     _pair(axs[0, 0], t, col(segs, "H"), tk, fl.altitude[k] / 1e3, "Высота, км", xl)
     _pair(axs[0, 1], t, col(segs, "AB"), tk, fl.speed_orbital[k], "Скорость (инерциальная), м/с", xl)
     _pair(axs[0, 2], t, M / 1e3, tk, fl.mass[k] / 1e3, "Масса, т", xl)
@@ -271,9 +278,9 @@ def write_table(rows):
 
 
 def main(log=None):
-    log = log or latest_log()
+    log = os.path.abspath(log or latest_log())
     fl = Flight(log)
-    m = run_model()
+    m = run_model(log)
     d = key_times(fl)
     files = [plot_ascent(m, fl), plot_tli(m, fl, d), plot_landing(m, fl), plot_landing_autopilot(m, fl), write_table(comparison(m, fl, d))]
     print("\nлог:", os.path.relpath(log, ROOT))

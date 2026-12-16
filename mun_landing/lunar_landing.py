@@ -1,10 +1,10 @@
-"""Apollo 11: спуск и посадка лунного модуля «Eagle» - от начала торможения (PDI) до касания поверхности.
+"""Посадка лунного модуля «Eagle» на Муну в KSP - от начала торможения до касания поверхности.
 
-    python moon_landing/lunar_landing.py          KSP: книга moon_landing/Apollo-11_Landing_KSP.xlsx
-    python moon_landing/lunar_landing.py --ksp    KSP (посадка на Муну): книга moon_landing/Apollo-11_Landing_KSP.xlsx
+    python mun_landing/lunar_landing.py [папка_лога]     книга mun_landing/Apollo-11_Landing_KSP.xlsx
 
-Константы Муны берутся из книги Кербин -> Муна (лист «Данные для расчетов»), данные LM и спуска - с листа
-«Исходные данные» этой книги. Траектория записывается на лист «Посадка» формулами Excel; программа тангажа
+По умолчанию берётся последняя запись полёта с посадкой в ksp/logs.
+Константы Муны берутся из книги Кербин -> Муна (earth_to_mun/Saturn-V_TLI.xlsx, лист «Данные для расчетов»),
+данные LM и спуска - из записи полёта (лист «Исходные данные» этой книги). Траектория записывается на лист «Посадка» формулами Excel; программа тангажа
 на торможении, которую формулами не найти, подбирается в Python по той же разностной схеме.
 """
 
@@ -21,7 +21,7 @@ from scipy.optimize import fsolve
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.normpath(os.path.join(HERE, ".."))
-LOG = os.path.join(ROOT, "ksp", "logs", "2026-12-07_01-38-53")
+LOG = None  # папка записи полёта; выбирает setup()
 SRC_SHEET = "Данные для расчетов"
 IN, CALC, TRJ = "Исходные данные", "Расчет посадки", "Посадка"
 I_, CL, TR = (f"'{n}'!" for n in (IN, CALC, TRJ))
@@ -30,18 +30,11 @@ FONT, HEAD = Font(name="Arial", size=10), PatternFill("solid", fgColor="D9E1F2")
 YELLOW, BLUE = PatternFill("solid", fgColor="FFFF00"), Font(name="Arial", size=10, color="0000FF")
 THIN = Side(style="thin")
 BOX = Border(top=THIN, bottom=THIN, left=THIN, right=THIN)
-FT, LB, LBF, NMI = 0.3048, 0.45359237, 4.4482216, 1852.0
-
-MR = "Apollo 11 Mission Report (MSC-00171), 1969"
-BN = "Bennett F.V., NASA TM X-58040, 1970"
-EY = "D. Eyles, «Tales from the Lunar Module Guidance Computer»"
-LT = "Apollo 11 Lunar Landing Mission: Lunar Landing Techniques (архив Purdue)"
-DPS = "Descent Propulsion System, справочные данные TRW"
 SHARED = dict(g0="C3", mu_m="C5", Rm="C7")
 
-# режим, книги и исходные данные выбирает setup()
-KSP = False
-SRC = OUT = None
+SRC = os.path.join(ROOT, "earth_to_mun", "Saturn-V_TLI.xlsx")
+OUT = os.path.join(HERE, "Apollo-11_Landing_KSP.xlsx")
+# исходные данные и номера строк заполняет setup()
 INPUTS, ROWS, X = [], {}, {}
 
 
@@ -50,64 +43,30 @@ def shared_inputs(book):
     return ("1. Общие константы - из расчёта Кербин -> Муна (обновляются при каждом запуске)", [
         ("g0", "Ускорение свободного падения g0", None, "м/с²", 1, "м/с²", sat + "C3"),
         ("mu_m", "Гравитационный параметр Муны", None, "км³/с²", 1e9, "м³/с²", sat + "C5"),
-        ("Rm", "Средний радиус Муны", None, "км", 1e3, "м", sat + "C7"),
+        ("Rm", "Радиус Муны", None, "км", 1e3, "м", sat + "C7"),
     ])
 
 
-def inputs_apollo():
-    return [
-        shared_inputs("Saturn-V_TLI.xlsx"),
-        ("2. Муна и место посадки", [
-            ("T_rot", "Период вращения Муны (сидерический)", 27.321661, "сут", 86400, "с", "справочник"),
-            ("lat", "Широта места посадки", 0.6875, "град", 1, "град", MR + ": 0°41′15″ с. ш."),
-            ("h_site", "Высота места посадки над средним радиусом", 0, "м", 1, "м",
-             "допущение: высоты Apollo отсчитываются от уровня места посадки"),
-        ]),
-        ("3. Лунный модуль «Eagle» и двигатель DPS", [
-            ("m0", "Масса LM в начале торможения (PDI)", 33401.6, "фунт", LB, "кг", MR + ", табл. A-I: после DOI"),
-            ("P_max", "Номинальная тяга DPS (100 %)", 10500, "фунт-сила", LBF, "Н", DPS),
-            ("isp", "Удельный импульс DPS", 311, "с", 1, "с", DPS + " (на полной тяге)"),
-            ("k1", "Тяга на участке 1: минимальная", 10, "%", 0.01, "-", MR + ": 26 с на минимальной тяге"),
-            ("k2", "Тяга на участке 2: фиксированное положение дросселя FTP", 92.5, "%", 0.01, "-", "MSC IN 67-EG-34"),
-            ("k3", "Тяга на участке 3: после дросселирования", 57, "%", 0.01, "-", BN),
-        ]),
-        ("4. Начало торможения (PDI)", [
-            ("get_pdi", "Включение DPS (PDI), GET", "102:33:05.2", "ч:мин:с", None, "с", MR + ", табл. 3-I"),
-            ("h0", "Высота", 49971, "фут", FT, "м", EY),
-            ("v0", "Скорость (инерциальная)", 5559.7, "фут/с", FT, "м/с", EY),
-            ("vr0", "Вертикальная скорость", -2.2, "фут/с", FT, "м/с", EY),
-        ]),
-        ("5. Программа спуска", [
-            ("t1", "Конец участка 1: выход на FTP", 26, "с", 1, "с", MR),
-            ("t2", "Конец участка 2: дросселирование", 386, "с", 1, "с", MR),
-            ("t_hg", "Конец торможения (high gate, P63 -> P64)", 506, "с", 1, "с", LT + ": 8 мин 26 с"),
-            ("h_hg", "Высота в high gate - цель", 7129, "фут", FT, "м", MR),
-            ("vr_hg", "Вертикальная скорость в high gate - цель", -125, "фут/с", FT, "м/с", MR),
-            ("h_v", "Начало вертикального спуска", 150, "фут", FT, "м", BN),
-            ("v_v", "Скорость вертикального спуска", 3, "фут/с", FT, "м/с", BN),
-        ]),
-        ("6. Факты для проверки", [
-            ("t_c1", "Разворот «окнами вверх»: время от PDI", 232, "с", 1, "с", LT + ": 3 мин 52 с"),
-            ("h_c1", "Разворот «окнами вверх»: высота", 42426, "фут", FT, "м", LT),
-            ("t_c2", "Дросселирование: время от PDI", 384, "с", 1, "с", LT + ": 6 мин 24 с"),
-            ("h_c2", "Дросселирование: высота", 23393, "фут", FT, "м", LT),
-            ("get_land", "Касание поверхности, GET", "102:45:39.9", "ч:мин:с", None, "с", MR),
-            ("m_land", "Масса LM после посадки", 16153.2, "фунт", LB, "кг", MR + ", табл. A-I"),
-            ("v_hg_plan", "Скорость в high gate (инерциальная, план)", 506, "фут/с", FT, "м/с", BN + ", табл. I"),
-            ("range", "Дальность от PDI до места посадки (план)", 260, "мор. миля", NMI, "м", BN),
-        ]),
-    ]
+def latest_log():
+    """Последняя папка в ksp/logs, где записана посадка (в events.csv есть касание «-> landed»)."""
+    logs = os.path.join(ROOT, "ksp", "logs")
+    for d in sorted(os.listdir(logs), reverse=True):
+        ev = os.path.join(logs, d, "events.csv")
+        if os.path.isfile(ev) and "-> landed" in open(ev, encoding="utf-8").read():
+            return os.path.join(logs, d)
+    raise SystemExit("в ksp/logs нет записи полёта с посадкой")
 
 
-def ksp_flight(log=LOG):
+def ksp_flight(log_dir=None):
     """Участок посадки из записи полёта: telemetry.csv, events.csv, vessel_start.json."""
-    with open(os.path.join(log, "events.csv"), encoding="utf-8") as fh:
+    log_dir = log_dir or LOG
+    with open(os.path.join(log_dir, "events.csv"), encoding="utf-8") as fh:
         ev = [e for e in csv.DictReader(fh) if e["met"] and e["vessel"] == "Eagle"]
     t_land = next(float(e["met"]) for e in ev if e["event"] == "situation" and e["details"].endswith("-> landed"))
     t_pdi = max(float(e["met"]) for e in ev if e["event"] == "engine_on" and float(e["met"]) < t_land - 30)
     m_land = next(float(re.search(r"масса ([\d.]+)", e["details"]).group(1)) * 1e3 for e in ev
                   if e["event"] == "engine_off" and float(e["met"]) >= t_land)
-    with open(os.path.join(log, "telemetry.csv"), encoding="utf-8") as fh:
+    with open(os.path.join(log_dir, "telemetry.csv"), encoding="utf-8") as fh:
         rows = [r for r in csv.DictReader(fh) if r["met"] and r["vessel"] == "Eagle" and t_pdi - 1 <= float(r["met"]) <= t_land + 1]
     f = lambda r, k: float(r[k])
     pdi = min(rows, key=lambda r: abs(f(r, "met") - t_pdi))
@@ -124,7 +83,7 @@ def ksp_flight(log=LOG):
     final = [r for r in rows if f(r, "met") <= t_v][-1]  # переход автопилота к вертикальному спуску
     brk = [r for r in rows if t_pdi < f(r, "met") <= f(hg, "met")]
     k_mean = sum(f(r, "throttle") for r in brk) / len(brk)
-    with open(os.path.join(log, "vessel_start.json"), encoding="utf-8") as fh:
+    with open(os.path.join(log_dir, "vessel_start.json"), encoding="utf-8") as fh:
         snap = json.load(fh)
     mun = snap["bodies"]["Mun"]
     eng = next(p["engine"] for p in snap["parts"] if p["name"].startswith("liquidEngine3"))
@@ -147,7 +106,7 @@ def inputs_ksp():
     tel = f"ksp/logs/{os.path.basename(LOG)}/telemetry.csv"
     at = lambda t: f"{tel}, T+{t:.1f} с"
     return [
-        shared_inputs("Saturn-V_TLI.xlsx"),
+        shared_inputs("earth_to_mun/Saturn-V_TLI.xlsx"),
         ("2. Муна и место посадки", [
             ("T_rot", "Период вращения Муны", k["T_rot"], "с", 1, "с", "vessel_start.json (kRPC)"),
             ("lat", "Широта места посадки", round(k["lat"], 4), "град", 1, "град", at(k["t_land"])),
@@ -182,12 +141,10 @@ def inputs_ksp():
     ]
 
 
-def setup(ksp):
-    global KSP, SRC, OUT, INPUTS, ROWS, X
-    KSP = ksp
-    SRC = os.path.join(ROOT, "earth_to_mun", "Saturn-V_TLI.xlsx")
-    OUT = os.path.join(HERE, "Apollo-11_Landing_KSP.xlsx" if ksp else "Apollo-11_Landing.xlsx")
-    INPUTS = inputs_ksp() if ksp else inputs_apollo()
+def setup(log_dir=None):
+    global LOG, INPUTS, ROWS, X
+    LOG = os.path.abspath(log_dir or latest_log())
+    INPUTS = inputs_ksp()
     ROWS, r = {}, 3
     for title, items in INPUTS:
         r += 2
@@ -196,12 +153,6 @@ def setup(ksp):
             r += 1
         r += 1
     X = {k: f"{I_}$B${r}" for k, r in ROWS.items()}
-
-
-def get_s(text):
-    """'102:33:05.2' -> секунды."""
-    h, m, s = re.match(r"\s*(\d+):(\d+):([\d.,]+)", str(text)).groups()
-    return int(h) * 3600 + int(m) * 60 + float(s.replace(",", "."))
 
 
 def num(v):
@@ -215,8 +166,7 @@ def read_shared(path):
 
 def write_inputs(wb, shared):
     ws = wb.create_sheet(IN, 0)
-    ws["A1"] = ("Исходные данные посадки на Муну (KSP)" if KSP else "Исходные данные посадки Apollo 11") + \
-        ". Синие значения в столбце D можно менять; столбец B (СИ) - формулы."
+    ws["A1"] = "Исходные данные посадки на Муну (KSP). Синие значения в столбце D можно менять; столбец B (СИ) - формулы."
     ws["A1"].font = Font(name="Arial", size=12, bold=True)
     r = 3
     for title, items in INPUTS:
@@ -231,11 +181,7 @@ def write_inputs(wb, shared):
             d = shared[key] if key in SHARED else val
             for c, v in enumerate((label, None, si, d, unit, factor, src), 1):
                 ws.cell(r, c, v)
-            if factor is None:
-                h, m, s = re.match(r"\s*(\d+):(\d+):([\d.,]+)", str(d)).groups()
-                ws.cell(r, 2, f"={int(h)}*3600+{int(m)}*60+{float(s.replace(',', '.'))}").number_format = "0.0"
-            else:
-                ws.cell(r, 2, f"=D{r}*F{r}").number_format = "0.000000E+00" if abs(num(d) * factor) >= 1e8 else "General"
+            ws.cell(r, 2, f"=D{r}*F{r}").number_format = "0.000000E+00" if abs(num(d) * factor) >= 1e8 else "General"
             for c in range(1, 8):
                 cell = ws.cell(r, c)
                 cell.border = BOX
@@ -253,7 +199,7 @@ def read_inputs(ws):
     for title, items in INPUTS:
         for key, label, val, unit, factor, si, src in items:
             d = ws.cell(ROWS[key], 4).value
-            p[key] = get_s(d) if factor is None else num(d) * factor
+            p[key] = num(d) * factor
     # производные величины (те же формулы - в блоке 1 листа «Расчет посадки»)
     p["r_site"] = p["Rm"] + p["h_site"]
     p["v_rot"] = -2 * pi / p["T_rot"] * p["r_site"] * cos(radians(p["lat"]))  # орбита - против вращения Муны
@@ -306,15 +252,11 @@ def fly(p, s, phases):
 
 
 def brake_phases(p, par):
-    if KSP:
-        return [("Торможение: тангаж = a + b·t", "brake", p["t_hg"], 400, dict(par, k=par["k"]))]
-    return [("Торможение: тяга 10 %", "brake", p["t1"], 26, dict(par, k=p["k1"])),
-            ("Торможение: тяга FTP 92,5 %", "brake", p["t2"] - p["t1"], 360, dict(par, k=p["k2"])),
-            ("Торможение: тяга 57 %", "brake", p["t_hg"] - p["t2"], 120, dict(par, k=p["k3"]))]
+    return [("Торможение: тангаж = a + b·t", "brake", p["t_hg"], 400, par)]
 
 
 def approach(p, s):
-    """Подход: скорости меняются линейно от high gate до начала вертикального спуска."""
+    """Подход: скорости меняются линейно от конца торможения до начала вертикального спуска."""
     T = 2 * (s["C"] - p["r_site"] - p["h_v"]) / (p["v_v"] - s["E"])
     return dict(T=T, aR=(-p["v_v"] - s["E"]) / T, aT=(p["v_rot"] - s["F"]) / T)
 
@@ -333,14 +275,13 @@ def descent(p, par):
 
 def solve(p):
     def res(x):
-        par = dict(a=x[0], b=x[1], k=x[2] if KSP else None)
+        par = dict(a=x[0], b=x[1], k=x[2])
         y = fly(p, dict(B=0.0, C=p["r_site"] + p["h0"], D=0.0, E=p["vr0"], F=p["vt0"], G=p["m0"], Q=0.0),
                 brake_phases(p, par))[-1][1][-1]
         r = [(y["H"] - p["h_hg"]) / 100, y["E"] - p["vr_hg"]]
-        return r + [y["O"] - p["vt_hg"]] if KSP else r
+        return r + [y["O"] - p["vt_hg"]]
 
-    guesses = [[a, b, k] for a in (0.0, 5.0) for b in (0.05, 0.3) for k in (0.4, 0.3)] if KSP else \
-        [[a, b] for a in (0.0, -5.0, 5.0) for b in (0.05, 0.1, 0.02)]
+    guesses = [[a, b, k] for a in (0.0, 5.0) for b in (0.05, 0.3) for k in (0.4, 0.3)]
     best = None
     for x0 in guesses:
         x, _, ok, msg = fsolve(res, x0, full_output=True)
@@ -349,10 +290,10 @@ def solve(p):
             best = x
             break
     assert best is not None, "подбор программы тангажа не сошёлся: " + msg
-    return dict(a=best[0], b=best[1], k=best[2] if KSP else None)
+    return dict(a=best[0], b=best[1], k=best[2])
 
 
-# Проверка для KSP: торможение по закону самого автопилота
+# Проверка: торможение по закону самого автопилота
 H_APPROACH = 350.0  # auto_pilot&craft/saturn_v_apollo11.py: высота конца торможения над грунтом, м
 
 
@@ -382,7 +323,7 @@ def fly_until(p, s, mode, par, dt, stop, t_max=2000.0):
 
 
 def autopilot_check(p):
-    """Посадка KSP с торможением по закону автопилота. Коэффициент k автопилот подстраивал в полёте,
+    """Посадка с торможением по закону автопилота. Коэффициент k автопилот подстраивал в полёте,
     чтобы попасть в площадку; здесь он постоянный и подобран так, чтобы торможение длилось столько же, как в полёте."""
     from scipy.optimize import brentq
     s0 = dict(B=0.0, C=p["r_site"] + p["h0"], D=0.0, E=p["vr0"], F=p["vt0"], G=p["m0"], Q=0.0)
@@ -472,7 +413,6 @@ def write_calc(wb, p, par, rows):
     last = rows[-1][1]
     n_brake = len(rows) - 2
     hg, ap_end = rows[n_brake - 1][1], rows[-2][1]
-    rng = lambda c: f"{TR}${c}$2:${c}${last}"
 
     def title(text):
         nxt[0] += 1
@@ -496,8 +436,7 @@ def write_calc(wb, p, par, rows):
         R[key] = f"$B${r}"
         nxt[0] += 1
 
-    ws["A1"] = ("Расчёт посадки на Муну (KSP)" if KSP else "Расчёт посадки лунного модуля Apollo 11") + \
-        ": торможение - подход - вертикальный спуск"
+    ws["A1"] = "Расчёт посадки на Муну (KSP): торможение - подход - вертикальный спуск"
     ws["A1"].font = Font(name="Arial", size=16, bold=True)
     title("1. Производные параметры")
     put("r_site", "Радиус места посадки", f"={X['Rm']}+{X['h_site']}", "м", "R + высота места посадки", "0.0")
@@ -511,19 +450,18 @@ def write_calc(wb, p, par, rows):
     title("2. Торможение: тангаж ψ = a + b·t")
     put("pa", "Тангаж a в начале торможения (подобран)", par["a"], "град", "ψ - угол тяги над горизонтом, тяга против движения", "0.0000", YELLOW)
     put("pb", "Скорость изменения тангажа b (подобрана)", par["b"], "град/с", "жёлтые ячейки подбирает lunar_landing.py", "0.000000", YELLOW)
-    if KSP:
-        put("pk", "Тяга на торможении, доля от 100 % (подобрана)", par["k"], "", "постоянная тяга, эквивалентная полёту", "0.0000", YELLOW)
+    put("pk", "Тяга на торможении, доля от 100 % (подобрана)", par["k"], "", "постоянная тяга, эквивалентная полёту", "0.0000", YELLOW)
     put("t_hg", "Конец торможения", f"={TR}B{hg}", "с", "", "0.0")
     put("h_hg", "Высота в конце торможения", f"={TR}H{hg}", "м", "цель подбора", "0.0")
     put("vr_hg", "Вертикальная скорость", f"={TR}E{hg}", "м/с", "цель подбора", "0.000")
-    put("vt_hg", "Горизонтальная скорость относительно поверхности", f"={TR}O{hg}", "м/с", "цель подбора" if KSP else "результат", "0.00")
+    put("vt_hg", "Горизонтальная скорость относительно поверхности", f"={TR}O{hg}", "м/с", "цель подбора", "0.00")
     put("v_hg", "Скорость (инерциальная)", f"={TR}N{hg}", "м/с", "", "0.00")
     put("psi_hg", "Тангаж в конце торможения", f"={TR}P{hg}", "град", "", "0.00")
     put("m_hg", "Масса в конце торможения", f"={TR}G{hg}", "кг", "", "0.0")
 
     title("3. Подход и вертикальный спуск")
     put("T4", "Длительность подхода", f"=2*({R['h_hg']}-{X['h_v']})/({X['v_v']}-{R['vr_hg']})", "с",
-        "h: от high gate до начала вертикального спуска, скорости меняются линейно", "0.00")
+        "h: от конца торможения до начала вертикального спуска, скорости меняются линейно", "0.00")
     put("aR4", "Заданное радиальное ускорение", f"=(-{X['v_v']}-{R['vr_hg']})/{R['T4']}", "м/с²", "(Vr кон - Vr нач) / T", "0.00000")
     put("aT4", "Заданное трансверсальное ускорение", f"=({R['v_rot']}-{TR}F{hg})/{R['T4']}", "м/с²",
         "гасит горизонтальную скорость до скорости поверхности", "0.00000")
@@ -534,8 +472,7 @@ def write_calc(wb, p, par, rows):
 
     title("4. Итоги посадки")
     put("t_tot", "Время от начала торможения до касания", f"={TR}B{last}", "с", "", "0.0")
-    put("get_land", "Касание, " + ("MET" if KSP else "GET"), f"=({X['get_pdi']}+{R['t_tot']})" + ("" if KSP else "/3600"),
-        "с" if KSP else "ч", "время включения + время посадки", "0.0" if KSP else "0.00000")
+    put("get_land", "Касание, MET", f"={X['get_pdi']}+{R['t_tot']}", "с", "время включения + время посадки", "0.0")
     put("m_land", "Масса при касании", f"={TR}G{last}", "кг", "", "0.0")
     put("prop", "Израсходовано топлива", f"={X['m0']}-{R['m_land']}", "кг", "", "0.0")
     put("dv_c", "ΔV характеристическая (Циолковский)", f"={X['isp']}*{X['g0']}*LN({X['m0']}/{R['m_land']})", "м/с", "Iуд·g0·ln(m0 / mк)", "0.0")
@@ -544,38 +481,23 @@ def write_calc(wb, p, par, rows):
 
     nxt[0] += 1
     r0 = nxt[0]
-    ws.cell(r0, 1, "5. Сравнение с полётом в KSP" if KSP else "5. Сравнение с полётом Apollo 11").font = Font(name="Arial", size=12, bold=True)
+    ws.cell(r0, 1, "5. Сравнение с полётом в KSP").font = Font(name="Arial", size=12, bold=True)
     ws.cell(r0, 1).fill = HEAD
     ws.merge_cells(start_row=r0, start_column=1, end_row=r0, end_column=6)
-    for j, h in enumerate(["Параметр", "Модель", "KSP" if KSP else "Apollo 11", "Отклонение", "Ед.", "Примечание"]):
+    for j, h in enumerate(["Параметр", "Модель", "KSP", "Отклонение", "Ед.", "Примечание"]):
         c = ws.cell(r0 + 1, 1 + j, h)
         c.font, c.alignment, c.border = Font(name="Arial", size=10, bold=True), Alignment(horizontal="center"), BOX
-    at = lambda key: f"INDEX({rng('H')},MATCH({X[key]},{rng('B')},1))"
-    if KSP:
-        comp = [
-            ("Высота в конце торможения", R["h_hg"], X["h_hg"], "м", "цель подбора", "0.0"),
-            ("Вертикальная скорость в конце торможения", R["vr_hg"], X["vr_hg"], "м/с", "цель подбора", "0.00"),
-            ("Горизонтальная скорость в конце торможения", R["vt_hg"], X["vt_hg"], "м/с", "цель подбора", "0.00"),
-            ("Средняя тяга на торможении", R["pk"], X["k_mean"], "доля", "проверка", "0.000"),
-            ("Масса в конце торможения", R["m_hg"], X["m_hg"], "кг", "проверка", "0.0"),
-            ("Время от начала торможения до касания", R["t_tot"], f"{X['get_land']}-{X['get_pdi']}", "с", "проверка", "0.0"),
-            ("Масса при посадке", R["m_land"], X["m_land"], "кг", "проверка", "0.0"),
-            ("Израсходовано топлива", R["prop"], f"{X['m0']}-{X['m_land']}", "кг", "проверка", "0.0"),
-            ("Дальность от начала торможения", R["rng"], f"{X['range']}/1000", "км", "проверка", "0.00"),
-        ]
-    else:
-        comp = [
-            ("Высота на 3 мин 52 с", at("t_c1"), X["h_c1"], "м", "проверка", "0"),
-            ("Высота на 6 мин 24 с", at("t_c2"), X["h_c2"], "м", "проверка", "0"),
-            ("Высота в high gate (8 мин 26 с)", R["h_hg"], X["h_hg"], "м", "цель подбора", "0"),
-            ("Вертикальная скорость в high gate", R["vr_hg"], X["vr_hg"], "м/с", "цель подбора", "0.00"),
-            ("Скорость в high gate (инерциальная)", R["v_hg"], X["v_hg_plan"], "м/с", "проверка (план)", "0.0"),
-            ("Время от PDI до касания", R["t_tot"], f"{X['get_land']}-{X['get_pdi']}", "с",
-             "проверка: в полёте Армстронг вёл LM вручную, обходя кратер", "0.0"),
-            ("Масса при посадке", R["m_land"], X["m_land"], "кг", "проверка", "0"),
-            ("Израсходовано топлива", R["prop"], f"{X['m0']}-{X['m_land']}", "кг", "проверка", "0"),
-            ("Дальность от PDI до места посадки", R["rng"], f"{X['range']}/1000", "км", "проверка (план)", "0.0"),
-        ]
+    comp = [
+        ("Высота в конце торможения", R["h_hg"], X["h_hg"], "м", "цель подбора", "0.0"),
+        ("Вертикальная скорость в конце торможения", R["vr_hg"], X["vr_hg"], "м/с", "цель подбора", "0.00"),
+        ("Горизонтальная скорость в конце торможения", R["vt_hg"], X["vt_hg"], "м/с", "цель подбора", "0.00"),
+        ("Средняя тяга на торможении", R["pk"], X["k_mean"], "доля", "проверка", "0.000"),
+        ("Масса в конце торможения", R["m_hg"], X["m_hg"], "кг", "проверка", "0.0"),
+        ("Время от начала торможения до касания", R["t_tot"], f"{X['get_land']}-{X['get_pdi']}", "с", "проверка", "0.0"),
+        ("Масса при посадке", R["m_land"], X["m_land"], "кг", "проверка", "0.0"),
+        ("Израсходовано топлива", R["prop"], f"{X['m0']}-{X['m_land']}", "кг", "проверка", "0.0"),
+        ("Дальность от начала торможения", R["rng"], f"{X['range']}/1000", "км", "проверка", "0.00"),
+    ]
     for i, (label, model, fact, unit, note, fmt) in enumerate(comp):
         r = r0 + 2 + i
         cells = [label, f"={model}", f"={fact}", "цель" if "цель" in note else f"=(B{r}-C{r})/ABS(C{r})", unit, note]
@@ -591,75 +513,8 @@ def write_calc(wb, p, par, rows):
     return R
 
 
-# Графики
-def plot(p, flight, out):
-    """results/20_lunar_landing.png: спуск Apollo 11 по модели и точки из отчётов NASA."""
-    import matplotlib
-    matplotlib.use("Agg")
-    import matplotlib.pyplot as plt
-    ink, ink2, muted, grid, axis = "#0b0b0b", "#52514e", "#898781", "#e1e0d9", "#c3c2b7"
-    blue, orange = "#2a78d6", "#eb6834"
-    plt.rcParams.update({
-        "font.family": "DejaVu Sans", "font.size": 10, "figure.facecolor": "#fcfcfb", "axes.facecolor": "#fcfcfb",
-        "savefig.facecolor": "#fcfcfb", "axes.edgecolor": axis, "axes.labelcolor": ink2, "axes.titlesize": 11,
-        "axes.titleweight": "bold", "axes.titlecolor": ink, "axes.titlelocation": "left", "axes.spines.top": False,
-        "axes.spines.right": False, "axes.grid": True, "grid.color": grid, "grid.linewidth": 0.6,
-        "xtick.color": muted, "ytick.color": muted, "xtick.labelcolor": ink2, "ytick.labelcolor": ink2,
-        "lines.linewidth": 2.0, "legend.frameon": False, "legend.labelcolor": ink2})
-    col_ = lambda key, f=1.0: [r[key] * f for _, seg in flight for r in seg]
-    t, h = col_("B"), col_("H", 1e-3)
-    bounds = [seg[-1]["B"] for _, seg in flight[:-1]]
-    t_land = p["get_land"] - p["get_pdi"]
-    fig, axs = plt.subplots(2, 3, figsize=(15, 8))
-    xl = "Время от начала торможения (PDI), с"
-    ax = axs[0, 0]
-    ax.plot(t, h, color=blue, label="модель")
-    ax.plot([p["t_c1"], p["t_c2"], p["t_hg"], t_land], [p["h_c1"] / 1e3, p["h_c2"] / 1e3, p["h_hg"] / 1e3, 0],
-            "o", color=orange, ms=7, label="Apollo 11 (отчёты NASA)")
-    ax.set_title("Высота над местом посадки, км")
-    ax.legend(loc="upper right")
-    ax = axs[0, 1]
-    ax.plot(col_("T"), h, color=blue)
-    ax.set_title("Профиль спуска: высота, км")
-    ax.set_xlabel("Дальность от точки PDI, км")
-    ax = axs[0, 2]
-    ax.plot(t, col_("O"), color=blue, label="горизонтальная (отн. поверхности)")
-    ax.plot(t, col_("E"), color="#7a5cc8", label="вертикальная")
-    ax.plot([p["t_hg"]], [p["vr_hg"]], "o", color=orange, ms=7, label="high gate: вертикальная скорость")
-    ax.set_title("Скорость, м/с")
-    ax.legend(loc="upper right")
-    ax = axs[1, 0]
-    ax.plot(t, col_("G", 1e-3), color=blue)
-    ax.plot([t_land], [p["m_land"] / 1e3], "o", color=orange, ms=7)
-    ax.annotate("масса после посадки (факт)", (t_land, p["m_land"] / 1e3), xytext=(-10, 6), textcoords="offset points",
-                ha="right", va="bottom", color=orange, fontsize=9)
-    ax.set_title("Масса LM, т")
-    ax = axs[1, 1]
-    ax.axhspan(10, 60, color=grid, alpha=0.6, lw=0)
-    ax.plot(t, col_("R", 100), color=blue)
-    ax.text(5, 35, "область дросселирования DPS 10-60 %", color=muted, fontsize=9)
-    ax.set_title("Тяга, % от номинальной")
-    ax.set_ylim(0, 100)
-    ax = axs[1, 2]
-    ax.plot(t, col_("P"), color=blue)
-    ax.set_title("Тангаж ψ (угол тяги над горизонтом), град")
-    for ax in axs.flat:
-        if ax is not axs[0, 1]:
-            ax.set_xlabel(xl)
-            for b in bounds:
-                ax.axvline(b, color=axis, lw=0.9, ls=(0, (4, 3)))
-    fig.suptitle("Спуск и посадка LM Apollo 11: модель (пунктир - смена участков: тяга FTP, дросселирование, high gate, "
-                 "вертикальный спуск)", x=0.01, ha="left", fontsize=12, fontweight="bold", color=ink)
-    fig.tight_layout(rect=(0, 0, 1, 0.96))
-    os.makedirs(out, exist_ok=True)
-    path = os.path.join(out, "20_lunar_landing.png")
-    fig.savefig(path, dpi=160, bbox_inches="tight")
-    plt.close(fig)
-    return path
-
-
-def main(ksp=False, path=None, verbose=True):
-    setup(ksp)
+def main(path=None, verbose=True, log_dir=None):
+    setup(log_dir)
     path = path or OUT
     wb = Workbook()
     del wb["Sheet"]
@@ -678,13 +533,8 @@ def main(ksp=False, path=None, verbose=True):
     R = write_calc(wb, p, par, rows)
     K = {k: CL + v for k, v in R.items() if not k.startswith("_")}
     nb = len(flight) - 2
-    if KSP:
-        K["k"] = [K["pk"]]
-        K["dt"] = [f"({X['t_hg']}/{flight[0][0][3]})"]
-    else:
-        K["k"] = [X["k1"], X["k2"], X["k3"]]
-        K["dt"] = [f"({X['t1']}/{flight[0][0][3]})", f"(({X['t2']}-{X['t1']})/{flight[1][0][3]})",
-                   f"(({X['t_hg']}-{X['t2']})/{flight[2][0][3]})"]
+    K["k"] = [K["pk"]]
+    K["dt"] = [f"({X['t_hg']}/{flight[0][0][3]})"]
     K["dt"] += [f"({K['T4']}/{flight[nb][0][3]})", f"({K['T5']}/{flight[nb + 1][0][3]})"]
     K["aR"] = [None] * nb + [K["aR4"], "0"]
     K["aT"] = [None] * nb + [K["aT4"], "0"]
@@ -694,13 +544,12 @@ def main(ksp=False, path=None, verbose=True):
     hg = flight[nb - 1][1][-1]
     k4 = [r["R"] for _, seg in flight[nb:] for r in seg]
     if verbose:
-        body = "Муны"
-        print(f"торможение: ψ = {par['a']:.3f}° + {par['b']:.5f}°/с·t" + (f", тяга {par['k'] * 100:.1f} %" if KSP else ""))
+        print(f"торможение: ψ = {par['a']:.3f}° + {par['b']:.5f}°/с·t, тяга {par['k'] * 100:.1f} %")
         print(f"конец торможения: t = {hg['B']:.1f} с, h = {hg['H']:.1f} м, Vr = {hg['E']:.2f} м/с, "
               f"Vгор = {hg['O']:.2f} м/с, m = {hg['G']:.1f} кг")
         print(f"подход {flight[nb][0][2]:.1f} с + вертикальный спуск {flight[nb + 1][0][2]:.1f} с, "
               f"тяга {min(k4) * 100:.1f}-{max(k4) * 100:.1f} %")
-        print(f"посадка на поверхность {body}: через {z['B']:.1f} с, масса {z['G']:.1f} кг, топлива {p['m0'] - z['G']:.1f} кг, "
+        print(f"посадка на поверхность Муны: через {z['B']:.1f} с, масса {z['G']:.1f} кг, топлива {p['m0'] - z['G']:.1f} кг, "
               f"ΔV {z['Q']:.1f} м/с, дальность {z['T']:.1f} км")
         print("записано:", os.path.relpath(path, ROOT) if path.startswith(ROOT) else path,
               "- откройте в Excel, формулы пересчитаются при открытии")
@@ -708,7 +557,5 @@ def main(ksp=False, path=None, verbose=True):
 
 
 if __name__ == "__main__":
-    ksp = True
-    p, par, flight = main(ksp)
-    if not ksp:  # для KSP график «модель против полёта» строит ksp/compare_with_model.py
-        print("график:", os.path.relpath(plot(p, flight, os.path.join(ROOT, "results")), ROOT))
+    # графики «модель против полёта» строит ksp/compare_with_model.py
+    main(log_dir=(sys.argv[1:2] or [None])[0])

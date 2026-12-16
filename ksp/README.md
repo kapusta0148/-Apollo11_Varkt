@@ -89,7 +89,7 @@ python ksp/compare_with_model.py            # последняя папка в k
 ```
 
 Скрипт заново считает модель в параметрах KSP (`saturn_tli.py` по `earth_to_mun/Saturn-V_TLI.xlsx` и
-`lunar_landing.py --ksp`; книги не перезаписываются), читает `telemetry.csv` и `events.csv` и кладёт в `results/`:
+`lunar_landing.py`; книги не перезаписываются), читает `telemetry.csv` и `events.csv` и кладёт в `results/`:
 
 | Файл | Что на нём |
 |---|---|
@@ -109,4 +109,4 @@ python ksp/compare_with_model.py            # последняя папка в k
   меньше на 17 % — автопилот первые 125 с тормозит горизонтально и пролетает дальше. Модель с законом
   торможения самого автопилота (фиолетовая линия на `33_ksp_landing_autopilot.png`) совпадает с полётом: масса в конце
   торможения 5160 против 5161 кг, наибольшая скорость снижения 87,9 против 88,8 м/с, дальность 45,8 против
-  46,4 км (см. `moon_landing/README.md`).
+  46,4 км (см. `mun_landing/README.md`).

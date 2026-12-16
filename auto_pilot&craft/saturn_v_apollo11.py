@@ -40,7 +40,7 @@ LES_JETTISON_ALT = 45_000  # сброс САС: выше этой высоты..
 LES_JETTISON_Q = 2_000     # ...и при скоростном напоре ниже этого, Па
 TLI_MAX_ACCEL = 15.0       # м/с² — ограничение ускорения S-IVB на TLI
 
-LUNAR_ALT = 30_000         # орбита CSM у Муны, м (Аполлон: ~110 км у Муны ≈ 6 % радиуса)
+LUNAR_ALT = 30_000         # орбита CSM у Муны, м (у Аполлона-11: ~110 км над Луной ≈ 6 % её радиуса)
 LOI1_APO = 150_000         # апоцентр после LOI-1, если SPS хватает на всё, м
 SPS_RESERVE = 60.0         # м/с — запас SPS сверх TEI (коррекции на обратном пути)
 DPS_LOI2 = True            # разрешить довыведение на круговую посадочным двигателем LM (если мало SPS)
@@ -1873,6 +1873,239 @@ def mun_miss(orbit, t0, t1, n=36):
     return best
 
 
+# Собственный расчёт встречи с Муной: прогноз KSP на вытянутых траекториях «мигает» (встреча то есть,
+# то нет), поэтому промах мимо Муны считается здесь по двум коническим сечениям — траектории корабля
+# вокруг Kerbin и круговой орбите Муны. Притяжение Муны не учитывается: оно только загибает траекторию
+# внутрь, поэтому реальный перицентр ниже промаха.
+ENC_OK = 0.6          # встреча надёжна, если промах мимо центра Муны меньше этой доли её сферы влияния
+ENC_REVS = 2          # сколько витков вокруг Kerbin проверять (в первом полёте Муна поймана на втором)
+
+
+def kepler_state(mu, r0, v0):
+    """Элементы эллиптической орбиты по вектору состояния; None для параболы и гиперболы."""
+    rn = norm(r0)
+    inv_a = 2.0 / rn - dot(v0, v0) / mu
+    if inv_a <= 0:
+        return None
+    a = 1.0 / inv_a
+    h = cross(r0, v0)
+    ev = sub(mul(cross(v0, h), 1.0 / mu), mul(r0, 1.0 / rn))
+    e = norm(ev)
+    if e < 1e-6 or e >= 1.0:
+        return None
+    p_dir = unit(ev)
+    q_dir = unit(cross(h, p_dir))
+    nu0 = math.atan2(dot(r0, q_dir), dot(r0, p_dir))
+    e0 = 2 * math.atan2(math.sqrt(1 - e) * math.sin(nu0 / 2), math.sqrt(1 + e) * math.cos(nu0 / 2))
+    return dict(a=a, e=e, P=p_dir, Q=q_dir, M0=e0 - e * math.sin(e0), n=math.sqrt(mu / a ** 3))
+
+
+def kepler_pos(k, t0, t):
+    """Положение на орбите k (элементы на момент t0) в момент t."""
+    e = k["e"]
+    m = (k["M0"] + k["n"] * (t - t0)) % (2 * math.pi)
+    ea = m if e < 0.8 else math.pi
+    for _ in range(50):
+        d = (ea - e * math.sin(ea) - m) / (1 - e * math.cos(ea))
+        ea -= d
+        if abs(d) < 1e-12:
+            break
+    a = k["a"]
+    return add(mul(k["P"], a * (math.cos(ea) - e)), mul(k["Q"], a * math.sqrt(1 - e * e) * math.sin(ea)))
+
+
+def kepler_crossings(k, t0, r, t_from, revs=ENC_REVS):
+    """Моменты, когда расстояние от центра Kerbin равно r (пересечения орбиты Муны), на revs витков вперёд."""
+    a, e, n = k["a"], k["e"], k["n"]
+    x = (a * (1 - e * e) / r - 1) / e
+    if abs(x) > 1:
+        return []
+    nu = math.acos(x)
+    period = 2 * math.pi / n
+    out = []
+    for sgn in (1, -1):
+        ea = 2 * math.atan2(math.sqrt(1 - e) * math.sin(sgn * nu / 2), math.sqrt(1 + e) * math.cos(sgn * nu / 2))
+        t = t0 + ((ea - e * math.sin(ea) - k["M0"]) / n) % period
+        while t < t_from:
+            t += period
+        out += [(t + j * period, j) for j in range(revs)]
+    return sorted(out)
+
+
+class MunEphemeris:
+    """Положение Муны по её круговой орбите (два запроса к KSP вместо тысяч)."""
+
+    def __init__(self, frame):
+        self.t0 = sc.ut
+        self.p0 = MUN.orbit.position_at(self.t0, frame)
+        p1 = MUN.orbit.position_at(self.t0 + 600.0, frame)
+        self.k = unit(cross(self.p0, p1))
+        self.w = 2 * math.pi / MUN.orbit.period
+        self.r = norm(self.p0)
+
+    def pos(self, t):
+        th = self.w * (t - self.t0)
+        v, k = self.p0, self.k
+        return add(add(mul(v, math.cos(th)), mul(cross(k, v), math.sin(th))), mul(k, dot(k, v) * (1 - math.cos(th))))
+
+
+def window_miss(k, t0, eph, tc, half=2400.0):
+    """Наименьшее расстояние до Муны около момента tc: (промах, момент, относительная скорость)."""
+    dist = lambda t: norm(sub(kepler_pos(k, t0, t), eph.pos(t)))
+    ts = [tc - half + 2 * half * i / 12 for i in range(13)]
+    tb = min(ts, key=dist)
+    lo, hi = tb - half / 6, tb + half / 6
+    for _ in range(30):
+        m1, m2 = lo + (hi - lo) / 3, hi - (hi - lo) / 3
+        if dist(m1) < dist(m2):
+            hi = m2
+        else:
+            lo = m1
+    t = (lo + hi) / 2
+    rel = sub(sub(kepler_pos(k, t0, t + 1), kepler_pos(k, t0, t - 1)), sub(eph.pos(t + 1), eph.pos(t - 1)))
+    return dist(t), t, norm(rel) / 2
+
+
+def own_encounter(orbit=None, eph=None):
+    """Самый ранний проход мимо Муны внутри её сферы влияния по собственному расчёту:
+    (промах, момент, относительная скорость, номер витка) или None."""
+    o = orbit or V.orbit
+    if o.body.name != "Kerbin":
+        return None
+    f = KERBIN.non_rotating_reference_frame
+    eph = eph or MunEphemeris(f)
+    t0 = sc.ut + 1.0
+    r0 = o.position_at(t0, f)
+    v0 = sub(o.position_at(t0 + 0.5, f), o.position_at(t0 - 0.5, f))
+    k = kepler_state(KERBIN.gravitational_parameter, r0, v0)
+    if k is None:
+        return None
+    soi = MUN.sphere_of_influence
+    for tc, rev in kepler_crossings(k, t0, eph.r, t0):
+        d, t, vr = window_miss(k, t0, eph, tc)
+        if d < soi:
+            return d, t, vr, rev
+    return None
+
+
+def own_encounter_ok(orbit=None):
+    """Встреча, в которой можно не сомневаться, даже если KSP её сейчас не показывает."""
+    res = own_encounter(orbit)
+    return res if res is not None and res[0] < ENC_OK * MUN.sphere_of_influence else None
+
+
+def log_own(res, prefix="KSP встречу с Муной сейчас не показывает, но по расчёту автопилота"):
+    d, t, _, rev = res
+    log(f"{prefix} корабль пройдёт в {d / 1000:.0f} км от центра Муны (сфера влияния "
+        f"{MUN.sphere_of_influence / 1000:.0f} км) через {(t - sc.ut) / 3600:.1f} ч"
+        + (", на втором витке" if rev else "") + " — встреча есть")
+
+
+def loi_estimate(v_rel):
+    """Δv выхода на круговую орбиту LUNAR_ALT с подлёта со скоростью v_rel (без данных KSP о гиперболе)."""
+    mu = MUN.gravitational_parameter
+    r_t = MUN.equatorial_radius + LUNAR_ALT
+    return math.sqrt(v_rel ** 2 + 2 * mu / r_t) - math.sqrt(mu / r_t)
+
+
+def grid_correction(node, max_dv, times):
+    """Перебор коррекций по сетке (вперёд/назад и по нормали) с собственным расчётом промаха.
+    Цель — пролёт на расстоянии, при котором перицентр у Муны ≈ LUNAR_ALT; встреча на втором витке
+    штрафуется как 25 м/с. Возвращает (оценка, момент, (prograde, normal, radial), промах, виток, v_rel)."""
+    f = KERBIN.non_rotating_reference_frame
+    mu = KERBIN.gravitational_parameter
+    mu_m = MUN.gravitational_parameter
+    soi = MUN.sphere_of_influence
+    r_t = MUN.equatorial_radius + LUNAR_ALT
+    eph = MunEphemeris(f)
+    o = V.orbit
+    best = None
+    for t in times:
+        r0 = o.position_at(t, f)
+        v0 = sub(o.position_at(t + 0.5, f), o.position_at(t - 0.5, f))
+        basis = []
+        for attr in ("prograde", "normal", "radial"):        # направления осей узла берём у самого KSP
+            node.ut, node.prograde, node.normal, node.radial = t, 0.0, 0.0, 0.0
+            setattr(node, attr, 1.0)
+            basis.append(unit(node.burn_vector(f)))
+        node.prograde = node.normal = node.radial = 0.0
+
+        def cost(x):
+            if norm(x) > max_dv:
+                return None
+            dvv = add(add(mul(basis[0], x[0]), mul(basis[1], x[1])), mul(basis[2], x[2]))
+            k = kepler_state(mu, r0, add(v0, dvv))
+            if k is None:
+                return None
+            out = None
+            for tc, rev in kepler_crossings(k, t, eph.r, t):
+                d, _, vr = window_miss(k, t, eph, tc)
+                if d >= 0.9 * soi:
+                    continue
+                b = math.sqrt(r_t ** 2 + 2 * mu_m * r_t / max(vr, 1.0) ** 2)   # прицельная дальность под перицентр r_t
+                s = norm(x) + abs(d - b) / 20_000.0 + 25.0 * rev
+                if out is None or s < out[0]:
+                    out = (s, d, rev, vr)
+            return out
+
+        lim = int(min(max_dv, 120))
+        pts = [(p, q, 0.0) for p in range(-lim, lim + 1, 4) for q in range(-30, 31, 6)]
+        found = [(c, x) for x in pts for c in [cost(x)] if c is not None]
+        if not found:
+            continue
+        c, x = min(found, key=lambda z: z[0][0])
+        x = list(x)
+        for step in (2.0, 1.0, 0.5, 0.25):                  # уточнение покоординатным спуском
+            improved = True
+            while improved:
+                improved = False
+                for i in range(3):
+                    for sgn in (1, -1):
+                        y = list(x)
+                        y[i] += sgn * step
+                        cy = cost(y)
+                        if cy is not None and cy[0] < c[0] - 1e-6:
+                            c, x, improved = cy, y, True
+        if best is None or c[0] < best[0]:
+            best = (c[0], t, tuple(x), c[1], c[2], c[3])
+    return best
+
+
+def grid_fallback(node, engines, stages, max_dv, sps_budget, s4_budget, control_part, times):
+    """Коррекция, когда обычный поиск не нашёл встречу или KSP её не подтверждает."""
+    lim = max_dv if max_dv is not None else MCC1_MAX_DV
+    log(f"Обычный поиск не дал подтверждённой встречи — перебор коррекций до {lim:.0f} м/с "
+        "с собственным расчётом промаха")
+    shift = max(0.0, sc.ut + 420.0 - min(times))      # пока шёл обычный поиск, время ушло вперёд
+    times = [t + shift for t in times]
+    best = grid_correction(node, lim, times)
+    if best is None:
+        log(f"Перебор: коррекции к Муне не дороже {lim:.0f} м/с не нашлось")
+        node.remove()
+        return False
+    _, t, x, d, rev, vr = best
+    node.ut, node.prograde, node.normal, node.radial = t, x[0], x[1], x[2]
+    dv = node.delta_v
+    fo = wait_patch(node, tries=30)
+    loi = loi_cost(fo) if fo is not None else loi_estimate(vr)
+    if fo is None and d > ENC_OK * MUN.sphere_of_influence:
+        log(f"Перебор: лучший вариант проходит в {d / 1000:.0f} км от Муны — ненадёжно, не выполняю")
+        node.remove()
+        return False
+    if sps_budget and not loi_feasible(dv, loi)[0]:
+        node.remove()
+        return False
+    if s4_budget and s4_dv() - dv < loi + 30:
+        log(f"Коррекция {dv:.0f} м/с оставит S-IVB меньше, чем нужно на LOI ({loi:.0f}) — не выполняю")
+        node.remove()
+        return False
+    log(f"Коррекция встречи (перебор): Δv = {dv:.1f} м/с, промах мимо центра Муны {d / 1000:.0f} км, "
+        f"{'на втором витке, ' if rev else ''}на LOI понадобится ≈ {loi:.0f} м/с"
+        + ("" if fo is not None else " (KSP встречу пока не показывает — выполняю по собственному расчёту)"))
+    execute_node(node, engines, stages=stages, ullage=engines is not None, control_part=control_part)
+    return True
+
+
 def traj_score(dv_weight, fr_weight):
     """Оценка коррекции: Δv манёвра с весом dv_weight плюс цена прибытия."""
     def score(node):
@@ -1996,6 +2229,11 @@ def correct_encounter(engines=None, stages=None, max_dv=None, sps_budget=False, 
     """Небольшая коррекция к Муне."""
     score = score or mcc_score
     o = V.orbit
+    if mun_flyby(o) is None:
+        own = own_encounter_ok(o)
+        if own is not None:                          # встреча есть, KSP её просто не показывает
+            log_own(own)
+            return True
     horizon = 4 * 3600.0
     if o.eccentricity < 1 and o.time_to_apoapsis == o.time_to_apoapsis:
         horizon = min(horizon, max(o.time_to_apoapsis * 0.6, 1200.0))
@@ -2014,8 +2252,7 @@ def correct_encounter(engines=None, stages=None, max_dv=None, sps_budget=False, 
             cands.append((sc_, node.ut, node.prograde, node.normal, node.radial))
     cands.sort()
     if not cands:
-        node.remove()
-        return False
+        return grid_fallback(node, engines, stages, max_dv, sps_budget, s4_budget, control_part, starts[:3])
     if base < 1e6 and cands[0][0] > base - min_gain:
         node.remove()
         return True                                  # встреча есть, улучшать незачем
@@ -2027,9 +2264,9 @@ def correct_encounter(engines=None, stages=None, max_dv=None, sps_budget=False, 
             break
     dv = node.delta_v
     if fo is None:
-        log("Найденная коррекция не подтверждается (KSP то видит встречу, то нет) — не выполняю")
-        node.remove()
-        return False
+        log("Найденная коррекция не подтверждается (KSP то видит встречу, то нет)")
+        node.ut, node.prograde, node.normal, node.radial = starts[0], 0.0, 0.0, 0.0
+        return grid_fallback(node, engines, stages, max_dv, sps_budget, s4_budget, control_part, starts[:3])
     if max_dv is not None and dv > max_dv:
         log(f"Коррекция к Муне стоила бы {dv:.0f} м/с — больше допустимого ({max_dv:.0f}), не выполняю")
         node.remove()
@@ -2128,7 +2365,11 @@ def phase_tli():
             log("Встречи с Муной не видно — коррекция остатком S-IVB")
         found = refine_with_s4()
         o2 = flyby_wait() if found else None
-        if o2 is None:
+        own = own_encounter_ok() if o2 is None else None
+        if own is not None:
+            log_own(own)
+            save_state(tli_remaining=0.0)
+        elif o2 is None:
             log("Встречи с Муной пока нет — её поправит S-IVB перед перестроением "
                 "(--phase transposition), а если нет — коррекция MCC-1")
             save_state(tli_remaining=1.0)
@@ -2158,7 +2399,7 @@ def refine_with_s4():
     V.control.throttle = 0.0
     fo2 = flyby_wait()
     for attempt in range(2):
-        if fo2 is not None:
+        if fo2 is not None or own_encounter_ok() is not None:
             break
         # встреча пропала (неточность исполнения или пересчёт KSP) — ещё одна коррекция той же S-IVB
         left = booster_stages()
@@ -2171,7 +2412,7 @@ def refine_with_s4():
         fo2 = flyby_wait()
     if fo2 is None and fo is not None and not ok:
         return True
-    return fo2 is not None
+    return fo2 is not None or own_encounter_ok() is not None
 
 
 def drop_spent_boosters():
@@ -2590,6 +2831,11 @@ def complete_tli_if_needed():
     if fo is not None:
         save_state(tli_remaining=0.0)
         return
+    own = own_encounter_ok() if tli_done else None
+    if own is not None:
+        log_own(own)
+        save_state(tli_remaining=0.0)
+        return
     if tli_done:
         # TLI выполнен, встреча просто «съехала» — нужна маленькая коррекция, а не новый перелёт.
         log("Встречи с Муной нет — небольшая коррекция (MCC-1) " + ("S-IVB" if w < 1 else "SPS"))
@@ -2597,7 +2843,7 @@ def complete_tli_if_needed():
                              control_part=cpart, score=traj_score(w, 0.4 * FREE_RETURN_PENALTY)):
             save_state(tli_remaining=0.0)
             return
-        raise RuntimeError(f"Коррекции к Муне, после которой хватит топлива на LOI и возвращение "
+        raise RuntimeError(f"Коррекции к Муне, после которой хватит топлива на LOI "
                            f"(и не дороже {MCC1_MAX_DV:.0f} м/с), не нашлось — топливо не трачу. "
                            "Загрузите сохранение до перестроения (--phase transposition) или до TLI.")
     log("TLI не завершён ступенями — довыведение к Муне на SPS")
@@ -2718,7 +2964,17 @@ def phase_loi():
     if V.orbit.body.name != "Mun":
         t = V.orbit.time_to_soi_change
         if t != t:
-            raise RuntimeError("Траектория не входит в сферу влияния Муны — сначала --phase mcc")
+            own = own_encounter_ok()
+            if own is None:
+                raise RuntimeError("Траектория не входит в сферу влияния Муны — сначала --phase mcc")
+            log_own(own)
+            if own[1] - sc.ut > 3 * 3600:
+                log("Полёт до Муны; KSP покажет вход в сферу влияния ближе к ней")
+                warp_to(own[1] - 3 * 3600)
+            t = flyby_wait() and V.orbit.time_to_soi_change
+            if not t or t != t:
+                raise RuntimeError("KSP не показывает вход в сферу влияния Муны, хотя по расчёту встреча есть. "
+                                   "Откройте карту (M) и запустите --phase loi ещё раз.")
         log("Ожидание входа в сферу влияния Муны")
         warp_to(sc.ut + t + 1)
         sleep(2)

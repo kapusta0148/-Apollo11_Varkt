@@ -1,6 +1,7 @@
-"""Apollo 11 в KSP, от старта до посадки на Муну: весь расчёт проекта одной командой.
+"""Копия миссии Apollo 11 в KSP, от старта с Кербина до посадки на Муну: весь расчёт проекта одной командой.
 
-    python main.py          Кербин -> Муна и посадка на Муну: книги Excel и сравнение с полётом
+    python main.py                Кербин -> Муна, посадка на Муну и сравнение модели с полётом (results/30-33)
+    python main.py ksp/logs/...   то же для выбранной записи полёта (по умолчанию - последняя с посадкой)
 """
 import os
 import subprocess
@@ -17,6 +18,7 @@ def run(title, *args):
 
 
 if __name__ == "__main__":
-    run("Кербин -> Муна (KSP)", "earth_to_mun/saturn_tli.py")
-    run("Посадка на Муну (KSP)", "moon_landing/lunar_landing.py", "--ksp")
-    run("Сравнение модели с полётом в KSP", "ksp/compare_with_model.py")
+    log = sys.argv[1:2]
+    run("Кербин -> Муна", "earth_to_mun/saturn_tli.py", "earth_to_mun/Saturn-V_TLI.xlsx")
+    run("Посадка на Муну", "mun_landing/lunar_landing.py", *log)
+    run("Сравнение модели с полётом в KSP", "ksp/compare_with_model.py", *log)

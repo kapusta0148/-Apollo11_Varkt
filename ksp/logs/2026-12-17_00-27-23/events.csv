@@ -1,0 +1,55 @@
+ut,met,phase,vessel,event,details
+16755.68621,,,saturn V,engine_on,"тяга 3854.6 кН, масса 352.202 т"
+16761.06621,0,,saturn V,liftoff,масса 340.160 т
+16761.06621,0,,saturn V,situation,pre_launch -> flying
+16761.28621,0.08,,saturn V,parts,"128 -> 124 деталей, масса 339.618 т"
+16823.60621,62.4,,saturn V,engine_off,"тяга 0.0 кН, масса 204.847 т"
+16824.34621,63.14,,saturn V,parts,"124 -> 113 деталей, масса 141.822 т"
+16826.90621,65.7,,saturn V,engine_on,"тяга 448.8 кН, масса 141.819 т"
+16864.04621,102.84,,saturn V,engine_off,"тяга 0.0 кН, масса 123.138 т"
+16864.58621,103.38,,saturn V,parts,"113 -> 111 деталей, масса 121.938 т"
+16864.72621,103.52,,saturn V,engine_on,"тяга 1499.9 кН, масса 121.929 т"
+16928.18621,166.98,,saturn V,situation,flying -> sub_orbital
+16946.64621,185.44,,saturn V,engine_off,"тяга 0.0 кН, масса 87.687 т"
+16947.82621,186.62,,saturn V,parts,"111 -> 103 деталей, масса 61.887 т"
+16950.64621,189.44,,saturn V,engine_on,"тяга 90.0 кН, масса 61.886 т"
+16984.44621,223.24,,saturn V,engine_off,"тяга 0.0 кН, масса 61.519 т"
+17133.51182,372.3056152,,saturn V,engine_on,"тяга 300.0 кН, масса 61.510 т"
+17167.55182,406.3456152,,saturn V,situation,sub_orbital -> orbiting
+17172.89182,411.6856152,,saturn V,engine_off,"тяга 0.0 кН, масса 57.922 т"
+18499.30528,1738.099072,,saturn V,engine_on,"тяга 300.0 кН, масса 57.901 т"
+18646.16528,1884.959072,,saturn V,engine_off,"тяга 0.0 кН, масса 44.367 т"
+21111.59274,4350.386533,,saturn V,engine_on,"тяга 300.0 кН, масса 44.346 т"
+21112.87274,4351.666533,,saturn V,engine_off,"тяга 0.0 кН, масса 44.299 т"
+21201.35274,4440.146533,tli,saturn V,phase,tli
+50877.46015,34116.25395,tli,saturn V,engine_on,"тяга 300.0 кН, масса 44.297 т"
+50893.74015,34132.53395,tli,saturn V,engine_off,"тяга 0.0 кН, масса 42.867 т"
+58437.02708,41675.82087,tli,saturn V,engine_on,"тяга 300.0 кН, масса 42.866 т"
+58443.08708,41681.88087,tli,saturn V,engine_off,"тяга 0.0 кН, масса 42.385 т"
+58443.32708,41682.12087,transposition,saturn V,phase,transposition
+58732.02708,41970.82087,transposition,saturn V,parts,"103 -> 24 деталей, масса 11.565 т"
+58806.86708,42045.66087,transposition,saturn V,parts,"24 -> 103 деталей, масса 41.327 т"
+58812.34469,42051.13849,mcc,saturn V,phase,mcc
+80667.49903,63906.29282,mcc,saturn V,engine_on,"тяга 89.4 кН, масса 41.327 т"
+80668.05903,63906.85282,mcc,saturn V,engine_off,"тяга 0.0 кН, масса 41.316 т"
+80669.00719,63907.80099,loi,saturn V,phase,loi
+111962.9683,95201.76209,loi,saturn V,soi,Kerbin -> Mun
+111963.5083,95202.30209,loi,saturn V,situation,orbiting -> escaping
+118420.8176,101659.6114,loi,saturn V,engine_on,"тяга 90.9 кН, масса 41.316 т"
+118448.0976,101686.8914,loi,saturn V,situation,escaping -> orbiting
+118509.6976,101748.4914,loi,saturn V,engine_off,"тяга 0.0 кН, масса 38.902 т"
+126202.2463,109441.0401,loi,saturn V,engine_on,"тяга 85.6 кН, масса 38.902 т"
+126225.6463,109464.4401,loi,saturn V,engine_off,"тяга 0.0 кН, масса 38.296 т"
+126230.2663,109469.0601,loi,saturn V,parts,"103 -> 98 деталей, масса 17.615 т"
+126307.8063,109546.6001,descent,saturn V,phase,descent
+126309.3863,109548.1801,descent,saturn V,parts,"98 -> 24 деталей, масса 11.352 т"
+126311.3863,109550.1801,descent,saturn V,rename,saturn V -> Columbia
+126450.9863,109689.7801,descent,Columbia,vessel_switch,Columbia -> Eagle
+128254.5537,111493.3475,descent,Eagle,engine_on,"тяга 60.0 кН, масса 6.248 т"
+128257.1937,111495.9875,descent,Eagle,engine_off,"тяга 0.0 кН, масса 6.222 т"
+129531.2192,112770.013,descent,Eagle,engine_on,"тяга 9.6 кН, масса 6.222 т"
+129544.7992,112783.593,descent,Eagle,situation,orbiting -> sub_orbital
+129698.0792,112936.873,descent,Eagle,engine_off,"тяга 0.8 кН, масса 5.045 т"
+129702.8792,112941.673,descent,Eagle,engine_on,"тяга 2.5 кН, масса 5.044 т"
+129712.2592,112951.053,descent,Eagle,engine_off,"тяга 0.0 кН, масса 5.012 т"
+129712.1992,112950.993,descent,Eagle,situation,sub_orbital -> landed
